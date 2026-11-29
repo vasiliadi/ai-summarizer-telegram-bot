@@ -50,7 +50,7 @@ modal = [
 ]
 test = [
     "coverage==7.17.5",
-    "fakeredis==2.40.0",
+    "fakeredis==2.41.0",
     "pytest==9.2.0",
     "pytest-mock==3.17.0",
     "pytest-cov==7.1.0",
