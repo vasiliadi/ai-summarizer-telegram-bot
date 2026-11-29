@@ -46,7 +46,7 @@ This applies to `src/` and `scripts/` alike.
 - Never describe another component in a comment (what a different script installs, what another
   module does): it goes stale the moment that component changes.
 - Guard an invariant that must not regress with a test, not a comment — a test fails loudly, a
-  comment rots quietly (e.g. `test_sentry_opts_into_log_collection`).
+  comment rots quietly (e.g. `test_sentry_lists_logging_integration`).
 - A long existing comment is not deleted outright: move whatever it says that the `docs/` guides
   do not already record, then shorten it.
 

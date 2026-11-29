@@ -23,10 +23,10 @@ if os.environ.get("ENV") != "PROD":
 
 
 # Sentry.io config
-# See architecture.md → *Sentry log collection is an explicit opt-in*.
+# See architecture.md → *Sentry log collection needs the integration listed*.
 sentry_sdk.init(
     dsn=os.environ["SENTRY_DSN"],
-    integrations=[LoggingIntegration(capture_sentry_logs=True)],
+    integrations=[LoggingIntegration()],
 )
 
 # Logging
