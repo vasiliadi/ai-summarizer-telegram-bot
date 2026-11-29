@@ -253,13 +253,16 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   Picking a proxy with `random.choice` inside a retried body is **rejected**: an independent random
   pick repeats the failed proxy. The rotation is per request, not module-global, because telebot
   workers run concurrently.
-- **Sentry log collection is an explicit opt-in.** `config.py` passes
-  `LoggingIntegration(capture_sentry_logs=True)` to `sentry_sdk.init`; without it stdlib `logging`
-  records stop reaching Sentry Logs while error capture keeps working (pinned by
-  `test_sentry_opts_into_log_collection`). `enable_logs=True` was a no-op in sentry-sdk 2.68.0;
-  later releases honour it only as a compat fallback slated for removal in the next major, so keep
-  the explicit flag rather than switching back. `logging.basicConfig(force=True)` after `init` does not unhook the
-  integration: it patches `logging.Logger.callHandlers` rather than adding a root handler.
+- **Sentry log collection needs the integration listed.** sentry-sdk 3 no longer enables
+  `LoggingIntegration` by default, so `config.py` passes `LoggingIntegration()` to `sentry_sdk.init`;
+  without it stdlib `logging` records stop reaching Sentry Logs while error capture keeps working
+  (pinned by `test_sentry_lists_logging_integration`). The SDK defaults apply: INFO and above go to
+  Sentry Logs and breadcrumbs, and a log record never creates an issue (`event_level=None`). Issues
+  come from `capture_exception` and the auto-enabled integrations (OpenAI, threading, excepthook).
+  Tracing stays off (no `traces_sample_rate`), so the SDK's permissive `gen_ai` defaults never put
+  prompts or model output on spans; set `data_collection["gen_ai"]` before turning tracing on.
+  `logging.basicConfig(force=True)` after `init` does not unhook the integration: it patches
+  `logging.Logger.callHandlers` rather than adding a root handler.
 - **A failed delete leaks an uploaded file for good.** `_summarize_uploaded_file` deletes
   the upload in a `finally`, whatever the model call did. A transient failure there is
   repeated by the SDK's own retries (pinned by a test, so `config.openrouter_client` must not

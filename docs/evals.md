@@ -172,10 +172,10 @@ re-generating. Only Tier 2 spends money on a re-score.
 ### Harness runs report to Sentry as `eval`
 
 Every script here imports `config` from `src/`, which initialises Sentry from the bot's `.env`
-and enables `LoggingIntegration(capture_sentry_logs=True)`. So a sweep reports to the bot's
-Sentry project: the OpenAI integration captures a candidate's `RateLimitError`, and Langfuse's
-`Item N failed` log line arrives at `ERROR`. One rate-limited candidate (a provider's shared
-pool returning 429) raised about a hundred events in a single sweep.
+and enables `LoggingIntegration()`. So a sweep reports to the bot's Sentry project: the OpenAI
+integration captures a candidate's `RateLimitError` as an issue, and Langfuse's `Item N failed`
+line arrives in Sentry Logs at `ERROR`. One rate-limited candidate (a provider's shared pool
+returning 429) raised about a hundred events in a single sweep.
 
 `_bootstrap.load()` sets `SENTRY_ENVIRONMENT=eval`, overriding `.env`, before anything imports
 `config`. The SDK reads that variable at `init`, so harness events are filed under `eval` and an
