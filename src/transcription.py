@@ -55,9 +55,9 @@ tenacity_logger = cast("tenacity_utils.LoggerProtocol", logger)
 
 
 class AudioTranscriber:
-    """Transcribes audio files with MAI-Transcribe-2 on OpenRouter."""
+    """Transcribes audio files with MAI-Transcribe-2.5 on OpenRouter."""
 
-    _MODEL: ClassVar[str] = "microsoft/mai-transcribe-2"
+    _MODEL: ClassVar[str] = "microsoft/mai-transcribe-2.5"
     # OpenRouter's cap on a multipart upload: 25 MB, as OpenAI's.
     _MAX_BYTES: ClassVar[int] = 25_000_000
 
@@ -66,7 +66,7 @@ class AudioTranscriber:
         self._client = client
 
     def transcribe(self, file: str) -> str:
-        """Transcribe an audio file with MAI-Transcribe-2 on OpenRouter.
+        """Transcribe an audio file with MAI-Transcribe-2.5 on OpenRouter.
 
         Raises:
             TranscriptionError: If the file is over the upload cap, the

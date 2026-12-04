@@ -846,7 +846,7 @@ def _audio_fixture(tmp_path):
 
 
 def test_transcribe_happy_path(tmp_path):
-    """Test transcribe posts the file to MAI-Transcribe-2 and returns its text."""
+    """Test transcribe posts the file to MAI-Transcribe-2.5 and returns its text."""
     requests = []
 
     def handler(request):
@@ -864,7 +864,7 @@ def test_transcribe_happy_path(tmp_path):
     assert request.url == "https://openrouter.ai/api/v1/audio/transcriptions"
     assert request.headers["Authorization"] == "Bearer mock_openrouter_key"
     assert request.headers["Content-Type"].startswith("multipart/form-data; boundary=")
-    assert b'name="model"\r\n\r\nmicrosoft/mai-transcribe-2' in body
+    assert b'name="model"\r\n\r\nmicrosoft/mai-transcribe-2.5\r\n' in body
     assert b'name="file"; filename="test.ogg"' in body
     assert b"OggS mock" in body
 
