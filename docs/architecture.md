@@ -40,7 +40,7 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
   move together.
 - **One model provider: OpenRouter** — every summarizing model is an OpenRouter id; there is no
   direct Google provider, `google-genai` or Gemini Files API. Accepted consequences: an OpenRouter outage stops all summarization, and Gemini's native audio and
-  video understanding is lost. Transcription runs on OpenRouter too (MAI-Transcribe-2), and is
+  video understanding is lost. Transcription runs on OpenRouter too (MAI-Transcribe-2.5), and is
   never a swappable summarization model.
 - **The `openai` SDK, pointed at OpenRouter** — `config.openrouter_client` is one
   `openai.OpenAI` on `https://openrouter.ai/api/v1`, and every summarizing call goes through
@@ -122,7 +122,7 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `handlers.py` | `MessageHandlers` — per-content-type handlers. Media validation, builds `SummarySettings` from the user record, picks the summarize path. |
 | `summary.py` | `Summarizer` — the core summarization orchestrator. Owns the input-type branching and media download/cleanup lifecycle, assembles the message content, and calls the injected `LLMClient.run`. |
 | `llm.py` | `LLMClient` — the one place a model is called. `run` turns the instructions, the user's thinking level and the content parts into a single chat-completions request on the injected `openai` client; `build_file_part` references an uploaded document by id. A text run goes through `chat.completions.create`, a run carrying a file through the client's generic `post` (see Tracing below). It never consults `MODEL_SPECS`, so the eval harness runs unregistered ids on it as is. |
-| `transcription.py` | `AudioTranscriber` (MAI-Transcribe-2 on OpenRouter) + `YouTubeTranscriber` (orchestrator over `ApiBackend` primary → `YtDlpBackend` fallback, mirroring `parsing.py`'s `ParserBackend`; an empty or whitespace-only transcript counts as a backend failure, so it falls through too) + `CastroTranscriber` (scrapes the transcript off a Castro episode page). |
+| `transcription.py` | `AudioTranscriber` (MAI-Transcribe-2.5 on OpenRouter) + `YouTubeTranscriber` (orchestrator over `ApiBackend` primary → `YtDlpBackend` fallback, mirroring `parsing.py`'s `ParserBackend`; an empty or whitespace-only transcript counts as a backend failure, so it falls through too) + `CastroTranscriber` (scrapes the transcript off a Castro episode page). |
 | `download.py` | `Downloader` — YouTube audio (yt-dlp→mp3), Castro (scrape→mp3, the fallback for an episode without a transcript), Telegram file fetch. |
 | `parsing.py` | `WebParser` — webpage text extraction: `UrlResolver` follows redirects first, then Exa primary → Tavily fallback; each backend's output is block-page checked by JEV (`BlockedPageDetector`). |
 | `services.py` | `Messenger` (Telegram send with retry + 4096-unit chunking), `QuotaManager` (rate limits), `OpenRouterFiles` (document upload/delete on OpenRouter's Files API), `Tracer` (names, tags and adds settings metadata to the Langfuse trace for a message, if one is opened). |
@@ -179,7 +179,7 @@ triggers no transcript fetch or download.
   `AudioTranscriber.transcribe` (OpenRouter) → `summarize_text` with the user's model.
 
 Spoken content therefore has one route — a transcript — and one fallback: the source's
-own transcript first (YouTube, Castro), MAI-Transcribe-2 when there is none. Every other
+own transcript first (YouTube, Castro), MAI-Transcribe-2.5 when there is none. Every other
 audio and video message is transcribed, so its cost and latency apply to it.
 
 ### Modality routing
@@ -212,7 +212,7 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 | 📺 | YouTube transcript via `youtube_transcript_api` (primary) |
 | 📹 | YouTube transcript via yt-dlp (fallback) |
 | 🎙️ | Castro's own transcript, scraped from the episode page |
-| 📝 | Audio transcription via MAI-Transcribe-2 on OpenRouter — audio, voice, video, video notes, and Castro or YouTube without a transcript |
+| 📝 | Audio transcription via MAI-Transcribe-2.5 on OpenRouter — audio, voice, video, video notes, and Castro or YouTube without a transcript |
 | 🌐 | Webpage via Exa |
 | 🕸️ | Webpage via Tavily (fallback) |
 
@@ -385,14 +385,15 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   a block page** (outside the backends' `@retry`), **not metered** by `QuotaManager`. A bare
   marketing shell with no block wording is not a block page and is not caught.
 - **Transcription on OpenRouter.** `AudioTranscriber` sends the compressed Opus file to
-  `microsoft/mai-transcribe-2` with `audio.transcriptions.create` on `config.openrouter_client`
+  `microsoft/mai-transcribe-2.5` with `audio.transcriptions.create` on `config.openrouter_client`
   (multipart `POST /api/v1/audio/transcriptions`) and returns the response's `text` as is. One
   synchronous request: no upload, no polling, language auto-detected. A multipart upload is
   capped at 25 MB (25,000,000 bytes, as OpenAI's; OpenRouter docs), about 3.5 hours at `compress_audio`'s 16 kbps; a larger
-  file is refused before upload. The docs' 60 s upstream timeout does not hold here: a
-  2 h 25 min episode took 134–136 s and came back whole (2026-10-12).
+  file is refused before upload. The docs' 60 s upstream timeout did not hold for
+  `mai-transcribe-2`: a 2 h 25 min episode took 134–136 s and came back whole
+  (2026-10-12). It has not been re-measured on `mai-transcribe-2.5`.
   **OpenRouter answers 200 at once and keeps the connection open with whitespace** while the
-  model runs (observed 2026-10-12), so a failure after that arrives as a 200 whose body has no
+  model runs (observed 2026-10-12 on `mai-transcribe-2`), so a failure after that arrives as a 200 whose body has no
   `text` — the SDK raises nothing and parses it to `text=None`. `transcribe` turns that into a
   `TranscriptionError` carrying the status, the start of the body and the `X-Generation-Id`
   header, as it does for a body that is only padding or cut-off JSON. It is not retried: a rerun repeats the whole billed
