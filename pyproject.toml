@@ -10,7 +10,7 @@ dependencies = [
     "beautifulsoup4==4.15.0",
     "curl-cffi==0.17.0",
     "exa-py==2.30.0",
-    "langfuse==5.2.0",
+    "langfuse==5.3.0",
     "limits==5.8.0",
     "openai==3.62.2",
     "psycopg2-binary==2.9.13",
