@@ -78,7 +78,7 @@ requires-dist = [
     { name = "sentry-sdk", specifier = "==3.0.1" },
     { name = "sqlalchemy", specifier = "==2.1.9" },
     { name = "tavily-python", specifier = "==0.8.5" },
-    { name = "telegramify-markdown", specifier = "==1.4.2" },
+    { name = "telegramify-markdown", specifier = "==1.4.4" },
     { name = "tenacity", specifier = "==9.2.1" },
     { name = "youtube-transcript-api", specifier = "==1.2.5" },
     { name = "yt-dlp", extras = ["default"], specifier = "==2026.11.23" },
@@ -2159,14 +2159,14 @@ wheels = [
 
 [[package]]
 name = "telegramify-markdown"
-version = "1.4.2"
+version = "1.4.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyromark" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3a/97/e9a2c14a40fa6a6f57b205ffca9e6caaaabca4c6ef9b16361d3074056fa2/telegramify_markdown-1.4.2.tar.gz", hash = "sha256:02546f785020ac0b897eb0b139f9d42c530f1053b0a34418e973e0eab01fbf5d", size = 106632, upload-time = "2026-10-30T12:06:55.219Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/24/ac/9f99a0cca1264cae1016ac41f0a45ee1ce9798f4583e118d3209176c950f/telegramify_markdown-1.4.4.tar.gz", hash = "sha256:de8e473388bee0779d258b182f6f2dee1d39deaec392fdfcd751af3083dd9158", size = 109724, upload-time = "2026-12-01T04:52:34.798Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5e/6a/fdec8e4f5a7cd8640de7c61f3a502a66a7ac76cbf745e609eeebe7eb30db/telegramify_markdown-1.4.2-py3-none-any.whl", hash = "sha256:590001fe4da043a7d3c4907541279e4e389bf9412762ac5d996145ce1fbdda1a", size = 69570, upload-time = "2026-10-30T12:06:54.24Z" },
+    { url = "https://files.pythonhosted.org/packages/87/86/4861d850fb527ba5e37ea6d1045e546a102e0450816c994fce9924665bb5/telegramify_markdown-1.4.4-py3-none-any.whl", hash = "sha256:da4f2b78f3576940e1489f544c73ab5f9d63a562d91337ad9c52d0596240d7b1", size = 69859, upload-time = "2026-12-01T04:52:33.723Z" },
 ]
 
 [[package]]
