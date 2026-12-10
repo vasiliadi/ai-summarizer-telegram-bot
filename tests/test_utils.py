@@ -1,6 +1,8 @@
 import itertools
 import logging
 
+import pytest
+
 import utils
 from utils import classify_url, clean_up, compress_audio, generate_temporary_name
 
@@ -26,6 +28,35 @@ def test_classify_url_strips_www_prefix():
 def test_classify_url_castro_non_episode_path_is_web():
     """Test classify_url only treats Castro /episode/ paths as media."""
     assert classify_url("https://castro.fm/about") == "web"
+
+
+@pytest.mark.parametrize(
+    ("url", "kind"),
+    [
+        ("https://overcast.fm/+AA8GVBlKoJo", "overcast"),
+        ("https://overcast.fm/itunes256504435", "web"),
+        (
+            (
+                "https://pocketcasts.com/podcast/show/40e2b0c0-3818-0134-eba6-0d50f522381b"
+                "/episode/fbbc5ded-e5bc-4577-a5da-31d408e2ff66"
+            ),
+            "pocketcasts",
+        ),
+        (
+            "https://pocketcasts.com/podcast/show/40e2b0c0-3818-0134-eba6-0d50f522381b",
+            "web",
+        ),
+        (
+            "https://podcasts.apple.com/us/podcast/show/id256504435?i=1000805934894",
+            "apple_podcasts",
+        ),
+        ("https://podcasts.apple.com/us/podcast/show/id256504435", "web"),
+        ("http://overcast.fm/+AA8GVBlKoJo", "web"),
+    ],
+)
+def test_classify_url_podcast_services(url, kind):
+    """Test classify_url treats only https episode links as podcast media."""
+    assert classify_url(url) == kind
 
 
 def test_classify_url_malformed_no_host():

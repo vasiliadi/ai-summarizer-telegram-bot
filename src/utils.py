@@ -6,15 +6,27 @@ import random
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from config import CASTRO_HOST, PROTECTED_FILES, PROXIES, YT_HOSTS
+from config import (
+    APPLE_PODCASTS_HOST,
+    CASTRO_HOST,
+    OVERCAST_HOST,
+    POCKETCASTS_HOST,
+    PROTECTED_FILES,
+    PROXIES,
+    YT_HOSTS,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
 logger = logging.getLogger(__name__)
+
+# `classify_url` kinds summarized from audio rather than parsed as a webpage.
+PODCAST_KINDS = frozenset({"castro", "overcast", "pocketcasts", "apple_podcasts"})
+MEDIA_KINDS = PODCAST_KINDS | {"youtube"}
 
 
 def proxy_rotation() -> Iterator[str]:
@@ -33,7 +45,7 @@ def _log_proxy(proxy: str) -> str:
     return proxy
 
 
-def classify_url(url: str) -> str | None:
+def classify_url(url: str) -> str | None:  # noqa: PLR0911
     """Classify a URL by the pipeline that can summarize it.
 
     Single source of truth for URL routing: `handlers.handle_url` uses it to pick
@@ -41,7 +53,7 @@ def classify_url(url: str) -> str | None:
     Both must agree, so neither may re-derive the kind on its own.
 
     Returns:
-        str | None: "youtube" or "castro" for https media URLs, "web" for any
+        str | None: a `MEDIA_KINDS` member for an https media URL, "web" for any
             other http(s) URL, None when the URL has no usable scheme or host.
 
     """
@@ -56,14 +68,23 @@ def classify_url(url: str) -> str | None:
     host = (parts.hostname or "").lower().removeprefix("www.")
     if not host:
         return None
-    if parts.scheme == "https" and host in YT_HOSTS:
+    if parts.scheme != "https":
+        return "web"
+    if host in YT_HOSTS:
         return "youtube"
-    if (
-        parts.scheme == "https"
-        and host == CASTRO_HOST
-        and parts.path.startswith("/episode/")
-    ):
+    if host == CASTRO_HOST and parts.path.startswith("/episode/"):
         return "castro"
+    if host == OVERCAST_HOST and parts.path.startswith("/+"):
+        return "overcast"
+    segments = parts.path.strip("/").split("/")
+    if host == POCKETCASTS_HOST and len(segments) == 5 and segments[0] == "podcast":  # noqa: PLR2004
+        return "pocketcasts"
+    if (
+        host == APPLE_PODCASTS_HOST
+        and "podcast" in segments
+        and parse_qs(parts.query).get("i")
+    ):
+        return "apple_podcasts"
     return "web"
 
 

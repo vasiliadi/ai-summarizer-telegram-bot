@@ -159,9 +159,16 @@ def test_handle_url_youtube_pattern(message_factory, mocker):
     assert fakes.summarizer.summarize.call_args.kwargs["data"] == url
 
 
-def test_handle_url_castro_pattern(message_factory, mocker):
-    """Test that Castro URLs trigger summarize."""
-    url = "https://castro.fm/episode/123"
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://castro.fm/episode/123",
+        "https://overcast.fm/+AA8GVBlKoJo",
+        "https://podcasts.apple.com/us/podcast/show/id256504435?i=1000805934894",
+    ],
+)
+def test_handle_url_podcast_pattern(message_factory, mocker, url):
+    """Test that podcast episode URLs trigger summarize."""
     msg = message_factory(content_type="text", text=url)
     handlers, fakes = _make_handlers(mocker)
     user = mocker.MagicMock()

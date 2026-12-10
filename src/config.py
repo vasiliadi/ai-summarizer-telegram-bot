@@ -203,6 +203,9 @@ SUPPORTED_DOCUMENT_MIME_TYPES = (
 # YouTube host allow-list for URL routing.
 YT_HOSTS = frozenset({"youtu.be", "youtube.com"})
 CASTRO_HOST = "castro.fm"
+OVERCAST_HOST = "overcast.fm"
+POCKETCASTS_HOST = "pocketcasts.com"
+APPLE_PODCASTS_HOST = "podcasts.apple.com"
 
 
 # For cleanup: snapshot of files present at startup; treated as do-not-delete.

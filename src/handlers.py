@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from config import DEFAULT_MODEL_ID_FOR_SUMMARY, MODEL_SPECS, TG_MAX_FILE_SIZE
 from domain import SummarySettings, format_prefixed_summary
-from utils import classify_url
+from utils import MEDIA_KINDS, classify_url
 
 if TYPE_CHECKING:
     import telebot
@@ -135,7 +135,7 @@ class MessageHandlers:
     def handle_url(self, message: Message, user: UsersOrm, url: str) -> None:
         """Handle URL processing."""
         kind = classify_url(url)
-        if kind in ("youtube", "castro"):
+        if kind in MEDIA_KINDS:
             answer = self._summarizer.summarize(
                 data=url,
                 settings=self._settings(user),

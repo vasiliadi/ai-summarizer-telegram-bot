@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -284,7 +285,7 @@ def test_choose_yt_audio_format_ranks_missing_bitrates_last(downloader):
     assert result == "zero"
 
 
-def test_download_castro_happy_path(mocker, downloader):
+def test_download_podcast_happy_path(mocker, downloader):
     """Test downloading a Castro podcast successfully."""
     # Mock requests.get for the page content
     mock_page_resp = mocker.MagicMock()
@@ -302,7 +303,7 @@ def test_download_castro_happy_path(mocker, downloader):
     # Mock Path.open
     mock_path_open = mocker.patch("pathlib.Path.open", mocker.mock_open())
 
-    result = downloader.download_castro("https://castro.fm/episode/123")
+    result = downloader.download_podcast("https://castro.fm/episode/123", "castro")
 
     assert result.endswith(".mp3")
     mock_audio_resp.iter_content.assert_called_once_with(chunk_size=8192)
@@ -317,8 +318,8 @@ def test_download_castro_happy_path(mocker, downloader):
     assert mock_path_open().write.call_count == 2
 
 
-def test_download_castro_missing_source_tag(mocker, downloader):
-    """Test download_castro raises ValueError when <source> tag is missing."""
+def test_download_podcast_missing_source_tag(mocker, downloader):
+    """Test download_podcast raises ValueError when <source> tag is missing."""
     mock_page_resp = mocker.MagicMock()
     mock_page_resp.content = b"<html><body>No source here</body></html>"
     mocker.patch("download.requests.get", return_value=mock_page_resp)
@@ -328,22 +329,22 @@ def test_download_castro_missing_source_tag(mocker, downloader):
         ValueError,
         match=r"Audio source tag not found in Castro page\.",
     ):
-        downloader.download_castro("https://castro.fm/episode/123")
+        downloader.download_podcast("https://castro.fm/episode/123", "castro")
 
 
-def test_download_castro_missing_audio_url(mocker, downloader):
-    """Test download_castro raises ValueError when source tag has no src."""
+def test_download_podcast_missing_audio_url(mocker, downloader):
+    """Test download_podcast raises ValueError when source tag has no src."""
     mock_page_resp = mocker.MagicMock()
     mock_page_resp.content = b"<html><source></html>"
     mocker.patch("download.requests.get", return_value=mock_page_resp)
     mocker.patch("download.requote_uri", side_effect=lambda x: x)
 
     with pytest.raises(ValueError, match=r"Audio URL not found in Castro page\."):
-        downloader.download_castro("https://castro.fm/episode/123")
+        downloader.download_podcast("https://castro.fm/episode/123", "castro")
 
 
-def test_download_castro_non_string_audio_url(mocker, downloader):
-    """Test download_castro raises TypeError when src attribute is a list."""
+def test_download_podcast_non_string_audio_url(mocker, downloader):
+    """Test download_podcast raises TypeError when src attribute is a list."""
     mock_page_resp = mocker.MagicMock()
     mock_page_resp.content = b'<html><source src="a.mp3 b.mp3"></html>'
     mocker.patch("download.requests.get", return_value=mock_page_resp)
@@ -356,11 +357,11 @@ def test_download_castro_non_string_audio_url(mocker, downloader):
     mocker.patch("download.BeautifulSoup", return_value=mock_soup)
 
     with pytest.raises(TypeError, match=r"Audio URL is not a string\."):
-        downloader.download_castro("https://castro.fm/episode/123")
+        downloader.download_podcast("https://castro.fm/episode/123", "castro")
 
 
-def test_download_castro_http_error(mocker, downloader):
-    """Test download_castro logs status code and re-raises HTTPError."""
+def test_download_podcast_http_error(mocker, downloader):
+    """Test download_podcast logs status code and re-raises HTTPError."""
     mock_page_resp = mocker.MagicMock()
     mock_page_resp.content = b'<html><source src="https://audio.link/file.mp3"></html>'
 
@@ -373,13 +374,13 @@ def test_download_castro_http_error(mocker, downloader):
     mock_logger = mocker.patch("download.logger")
 
     with pytest.raises(HTTPError):
-        downloader.download_castro("https://castro.fm/episode/123")
+        downloader.download_podcast("https://castro.fm/episode/123", "castro")
 
     mock_logger.exception.assert_called_once_with("%s: status code", 500)
 
 
-def test_download_castro_page_http_error(mocker, downloader):
-    """Test download_castro surfaces an HTTP error from the page fetch."""
+def test_download_podcast_page_http_error(mocker, downloader):
+    """Test download_podcast surfaces an HTTP error from the page fetch."""
     mock_page_resp = mocker.MagicMock()
     mock_page_resp.raise_for_status.side_effect = HTTPError("404 Not Found")
 
@@ -387,15 +388,15 @@ def test_download_castro_page_http_error(mocker, downloader):
     mocker.patch("download.requote_uri", side_effect=lambda x: x)
 
     with pytest.raises(HTTPError):
-        downloader.download_castro("https://castro.fm/episode/123")
+        downloader.download_podcast("https://castro.fm/episode/123", "castro")
 
     # Only the page fetch happens; the audio download is never reached.
     mock_get.assert_called_once()
     mock_page_resp.close.assert_called_once()
 
 
-def test_download_castro_retries_on_timeout(mocker, downloader):
-    """Test download_castro retries an audio-stream timeout, then raises RetryError."""
+def test_download_podcast_retries_on_timeout(mocker, downloader):
+    """Test download_podcast retries an audio-stream timeout, then raises RetryError."""
     mocker.patch("time.sleep")  # suppress tenacity wait between retries
     mock_page_resp = mocker.MagicMock()
     mock_page_resp.content = b'<html><source src="https://audio.link/file.mp3"></html>'
@@ -407,9 +408,144 @@ def test_download_castro_retries_on_timeout(mocker, downloader):
     mocker.patch("download.requote_uri", side_effect=lambda x: x)
 
     with pytest.raises(RetryError):
-        downloader.download_castro("https://castro.fm/episode/123")
+        downloader.download_podcast("https://castro.fm/episode/123", "castro")
 
     assert mock_get.call_count == 6
+
+
+PODCAST_UUID = "40e2b0c0-3818-0134-eba6-0d50f522381b"
+EPISODE_UUID = "fbbc5ded-e5bc-4577-a5da-31d408e2ff66"
+POCKETCASTS_URL = (
+    f"https://pocketcasts.com/podcast/show/{PODCAST_UUID}/episode/{EPISODE_UUID}"
+)
+APPLE_URL = "https://podcasts.apple.com/us/podcast/show/id256504435?i=1000805934894"
+
+
+def _page(mocker, content):
+    """Return a mocked page response whose body is `content`."""
+    response = mocker.MagicMock()
+    response.content = content
+    return response
+
+
+def _apple_page(data):
+    """Return an Apple Podcasts page embedding `data` as its server data."""
+    return (
+        b'<html><script type="application/json" id="serialized-server-data">'
+        + json.dumps(data).encode()
+        + b"</script></html>"
+    )
+
+
+def test_download_podcast_overcast_reads_source_tag(mocker, downloader):
+    """Test download_podcast streams the audio named by an Overcast page's <source>."""
+    page = _page(
+        mocker,
+        b'<audio><source src="https://audio.link/ep.mp3#t=0" type="audio/mpeg"/></audio>',
+    )
+    mocker.patch("download.requests.get", return_value=page)
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+    mock_stream = mocker.patch.object(Downloader, "_stream_to_file")
+
+    result = downloader.download_podcast("https://overcast.fm/+AA8GVBlKoJo", "overcast")
+
+    mock_stream.assert_called_once_with("https://audio.link/ep.mp3#t=0", result)
+
+
+def test_download_podcast_overcast_missing_source_names_overcast(mocker, downloader):
+    """Test download_podcast names Overcast when its page has no <source>."""
+    mocker.patch("download.requests.get", return_value=_page(mocker, b"<html></html>"))
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+
+    with pytest.raises(ValueError, match=r"not found in Overcast page\."):
+        downloader.download_podcast("https://overcast.fm/+AA8GVBlKoJo", "overcast")
+
+
+def test_download_podcast_pocketcasts_finds_episode_in_feed(mocker, downloader):
+    """Test download_podcast looks the episode up in the podcast's episode list."""
+    feed = {
+        "podcast": {
+            "episodes": [
+                {"uuid": "other", "url": "https://audio.link/other.mp3"},
+                {"uuid": EPISODE_UUID, "url": "https://audio.link/ep.mp3"},
+            ],
+        },
+    }
+    mock_get = mocker.patch(
+        "download.requests.get",
+        return_value=_page(mocker, json.dumps(feed).encode()),
+    )
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+    mock_stream = mocker.patch.object(Downloader, "_stream_to_file")
+
+    result = downloader.download_podcast(POCKETCASTS_URL, "pocketcasts")
+
+    assert mock_get.call_args.args[0] == (
+        f"https://podcast-api.pocketcasts.com/podcast/full/{PODCAST_UUID}"
+    )
+    mock_stream.assert_called_once_with("https://audio.link/ep.mp3", result)
+
+
+def test_download_podcast_pocketcasts_missing_episode(mocker, downloader):
+    """Test download_podcast raises ValueError when the feed lacks the episode."""
+    feed = {"podcast": {"episodes": [{"uuid": "other", "url": "https://a/b.mp3"}]}}
+    mocker.patch(
+        "download.requests.get",
+        return_value=_page(mocker, json.dumps(feed).encode()),
+    )
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+
+    with pytest.raises(ValueError, match=r"Episode not found in Pocket Casts"):
+        downloader.download_podcast(POCKETCASTS_URL, "pocketcasts")
+
+
+def test_download_podcast_apple_matches_episode_id(mocker, downloader):
+    """Test download_podcast takes the streamUrl of the episode the URL names."""
+    data = {
+        "data": [
+            {
+                "shelves": [
+                    {
+                        "adamId": 1,
+                        "mediaEnclosures": [{"streamUrl": "https://a/x.mp3"}],
+                    },
+                    {
+                        "adamId": "1000805934894",
+                        "mediaEnclosures": [
+                            {"streamUrl": None},
+                            {"streamUrl": "https://audio.link/ep.mp3"},
+                        ],
+                    },
+                ],
+            },
+        ],
+    }
+    mocker.patch("download.requests.get", return_value=_page(mocker, _apple_page(data)))
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+    mock_stream = mocker.patch.object(Downloader, "_stream_to_file")
+
+    result = downloader.download_podcast(APPLE_URL, "apple_podcasts")
+
+    mock_stream.assert_called_once_with("https://audio.link/ep.mp3", result)
+
+
+def test_download_podcast_apple_missing_server_data(mocker, downloader):
+    """Test download_podcast raises ValueError when the page embeds no episode data."""
+    mocker.patch("download.requests.get", return_value=_page(mocker, b"<html></html>"))
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+
+    with pytest.raises(ValueError, match=r"Episode data not found"):
+        downloader.download_podcast(APPLE_URL, "apple_podcasts")
+
+
+def test_download_podcast_apple_episode_without_stream_url(mocker, downloader):
+    """Test download_podcast raises ValueError when no node gives the episode's audio."""
+    data = {"data": [{"adamId": "1000805934894", "mediaEnclosures": []}]}
+    mocker.patch("download.requests.get", return_value=_page(mocker, _apple_page(data)))
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+
+    with pytest.raises(ValueError, match=r"Audio URL not found in Apple Podcasts"):
+        downloader.download_podcast(APPLE_URL, "apple_podcasts")
 
 
 def test_download_tg_retries_on_timeout(mocker, downloader):

@@ -475,7 +475,7 @@ def test_summarize_castro_transcript_skips_the_audio_download(mocker):
         settings=SETTINGS,
     )
     fakes.yt_transcriber.get_transcript.assert_not_called()
-    fakes.downloader.download_castro.assert_not_called()
+    fakes.downloader.download_podcast.assert_not_called()
     fakes.audio_transcriber.transcribe.assert_not_called()
 
 
@@ -486,7 +486,7 @@ def test_summarize_castro_without_transcript_falls_back_to_download(mocker):
     fakes.castro_transcriber.get_transcript.side_effect = FetchTranscriptError(
         "no transcript",
     )
-    fakes.downloader.download_castro.return_value = "downloaded.mp3"
+    fakes.downloader.download_podcast.return_value = "downloaded.mp3"
     mock_via_transcription = mocker.patch.object(
         summarizer,
         "_summarize_via_transcription",
@@ -500,7 +500,7 @@ def test_summarize_castro_without_transcript_falls_back_to_download(mocker):
     )
 
     assert result == "Castro summary"
-    fakes.downloader.download_castro.assert_called_once_with(url)
+    fakes.downloader.download_podcast.assert_called_once_with(url, kind="castro")
     fakes.downloader.download_yt.assert_not_called()
     mock_via_transcription.assert_called_once_with(
         data="downloaded.mp3",
@@ -514,13 +514,13 @@ def test_summarize_castro_www_host(mocker):
 
     Regression: the URL used to be re-classified with a literal
     "https://castro.fm/episode/" prefix check, so a www-prefixed link skipped
-    download_castro and was passed on as a file path.
+    the download and was passed on as a file path.
     """
     summarizer, fakes = _make_summarizer(mocker)
     fakes.castro_transcriber.get_transcript.side_effect = FetchTranscriptError(
         "no transcript",
     )
-    fakes.downloader.download_castro.return_value = "dl.mp3"
+    fakes.downloader.download_podcast.return_value = "dl.mp3"
     mock_via_transcription = mocker.patch.object(
         summarizer,
         "_summarize_via_transcription",
@@ -534,10 +534,48 @@ def test_summarize_castro_www_host(mocker):
     )
 
     assert result == "Castro summary"
-    fakes.downloader.download_castro.assert_called_once_with(
+    fakes.downloader.download_podcast.assert_called_once_with(
         "https://www.castro.fm/episode/123",
+        kind="castro",
     )
     assert mock_via_transcription.call_args.kwargs["data"] == "dl.mp3"
+
+
+@pytest.mark.parametrize(
+    ("url", "kind"),
+    [
+        ("https://overcast.fm/+AA8GVBlKoJo", "overcast"),
+        (
+            (
+                "https://pocketcasts.com/podcast/show/40e2b0c0-3818-0134-eba6-0d50f522381b"
+                "/episode/fbbc5ded-e5bc-4577-a5da-31d408e2ff66"
+            ),
+            "pocketcasts",
+        ),
+        (
+            "https://podcasts.apple.com/us/podcast/show/id256504435?i=1000805934894",
+            "apple_podcasts",
+        ),
+    ],
+)
+def test_summarize_podcast_without_transcriber_downloads_audio(mocker, url, kind):
+    """Test summarize() downloads and transcribes a podcast that has no transcriber."""
+    summarizer, fakes = _make_summarizer(mocker)
+    fakes.downloader.download_podcast.return_value = "dl.mp3"
+    mock_via_transcription = mocker.patch.object(
+        summarizer,
+        "_summarize_via_transcription",
+        return_value="Podcast summary",
+    )
+    mock_clean_up = mocker.patch("summary.clean_up")
+
+    result = summarizer.summarize(data=url, settings=SETTINGS)
+
+    assert result == "Podcast summary"
+    fakes.downloader.download_podcast.assert_called_once_with(url, kind=kind)
+    fakes.castro_transcriber.get_transcript.assert_not_called()
+    mock_via_transcription.assert_called_once_with(data="dl.mp3", settings=SETTINGS)
+    mock_clean_up.assert_called_once_with(file="dl.mp3")
 
 
 def test_summarize_youtube_uppercase_host_uses_transcript(mocker):
@@ -588,7 +626,7 @@ def test_summarize_preflight_blocks_before_download(mocker, data):
         quantity=0,
     )
     fakes.castro_transcriber.get_transcript.assert_not_called()
-    fakes.downloader.download_castro.assert_not_called()
+    fakes.downloader.download_podcast.assert_not_called()
     fakes.downloader.download_tg.assert_not_called()
 
 

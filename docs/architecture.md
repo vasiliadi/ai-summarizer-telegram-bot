@@ -15,8 +15,8 @@ gotcha, so readers do not search for it in the source.
 
 ## What it is
 
-A private Telegram bot that summarizes content — webpages, YouTube/Castro
-links, audio, voice, video, video notes, and documents — with an LLM, and
+A private Telegram bot that summarizes content — webpages, YouTube and podcast
+links (Castro, Overcast, Pocket Casts, Apple Podcasts), audio, voice, video, video notes, and documents — with an LLM, and
 replies with the summary in the user's chosen language. Synchronous,
 polling-based (`bot.infinity_polling`); no webhooks, no async framework.
 
@@ -123,7 +123,7 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `summary.py` | `Summarizer` — the core summarization orchestrator. Owns the input-type branching and media download/cleanup lifecycle, assembles the message content, and calls the injected `LLMClient.run`. |
 | `llm.py` | `LLMClient` — the one place a model is called. `run` turns the instructions, the user's thinking level and the content parts into a single chat-completions request on the injected `openai` client; `build_file_part` references an uploaded document by id. A text run goes through `chat.completions.create`, a run carrying a file through the client's generic `post` (see Tracing below). It never consults `MODEL_SPECS`, so the eval harness runs unregistered ids on it as is. |
 | `transcription.py` | `AudioTranscriber` (MAI-Transcribe-2.5 on OpenRouter) + `YouTubeTranscriber` (orchestrator over `ApiBackend` primary → `YtDlpBackend` fallback, mirroring `parsing.py`'s `ParserBackend`; an empty or whitespace-only transcript counts as a backend failure, so it falls through too) + `CastroTranscriber` (scrapes the transcript off a Castro episode page). |
-| `download.py` | `Downloader` — YouTube audio (yt-dlp→mp3), Castro (scrape→mp3, the fallback for an episode without a transcript), Telegram file fetch. |
+| `download.py` | `Downloader` — YouTube audio (yt-dlp→mp3), podcast audio (`download_podcast`: finds the episode's audio URL per service, then streams it; for Castro the fallback for an episode without a transcript), Telegram file fetch. |
 | `parsing.py` | `WebParser` — webpage text extraction: `UrlResolver` follows redirects first, then Exa primary → Tavily fallback; each backend's output is block-page checked by JEV (`BlockedPageDetector`). |
 | `services.py` | `Messenger` (Telegram send with retry + 4096-unit chunking), `QuotaManager` (rate limits), `OpenRouterFiles` (document upload/delete on OpenRouter's Files API), `Tracer` (names, tags and adds settings metadata to the Langfuse trace for a message, if one is opened). |
 | `container.py` | `Container` + `build_container()` — the composition root; wires every collaborator to `config`'s clients. `Container` carries only the five roots `BotApp` holds (`bot`, `quota_manager`, `tracer`, `user_repo`, `handlers`); the rest of the graph is reached through `handlers`. |
@@ -149,7 +149,7 @@ Telegram update
   handlers.py:                                                 ▼
     audio / voice / video / video_note ► summarize(File)
     document ────────────────────► summarize_with_document(File, mime)
-    text (treated as URL) ── classify_url ──┬─ "youtube" / "castro" ► summarize(url)
+    text (treated as URL) ── classify_url ──┬─ MEDIA_KINDS ► summarize(url)
                                             └─ "web"  ► WebParser.parse → summarize_text
                                                         (UrlResolver → Exa → Tavily)
 ```
@@ -166,8 +166,11 @@ skips the download and reaches `compress_audio` with the URL string as its file 
   success summarize the transcript. On failure → `Downloader.download_yt`
   audio, then the file path below.
 - **Castro URL** → try transcript (`CastroTranscriber.get_transcript`); on
-  success summarize the transcript. On failure → `Downloader.download_castro`
+  success summarize the transcript. On failure → `Downloader.download_podcast`
   audio, then the file path below.
+- **Overcast, Pocket Casts or Apple Podcasts URL** → `Downloader.download_podcast`
+  audio, then the file path below. No transcript is tried: none of their pages was found
+  to serve one.
 `summarize` runs the non-consuming quota pre-check before any of these, so an exhausted user
 triggers no transcript fetch or download.
 
@@ -179,7 +182,8 @@ triggers no transcript fetch or download.
   `AudioTranscriber.transcribe` (OpenRouter) → `summarize_text` with the user's model.
 
 Spoken content therefore has one route — a transcript — and one fallback: the source's
-own transcript first (YouTube, Castro), MAI-Transcribe-2.5 when there is none. Every other
+own transcript first (YouTube, Castro), MAI-Transcribe-2.5 when there is none or the
+service gives none (Overcast, Pocket Casts, Apple Podcasts). Every other
 audio and video message is transcribed, so its cost and latency apply to it.
 
 ### Modality routing
@@ -212,7 +216,7 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 | 📺 | YouTube transcript via `youtube_transcript_api` (primary) |
 | 📹 | YouTube transcript via yt-dlp (fallback) |
 | 🎙️ | Castro's own transcript, scraped from the episode page |
-| 📝 | Audio transcription via MAI-Transcribe-2.5 on OpenRouter — audio, voice, video, video notes, and Castro or YouTube without a transcript |
+| 📝 | Audio transcription via MAI-Transcribe-2.5 on OpenRouter — audio, voice, video, video notes, Overcast, Pocket Casts and Apple Podcasts, and Castro or YouTube without a transcript |
 | 🌐 | Webpage via Exa |
 | 🕸️ | Webpage via Tavily (fallback) |
 
@@ -351,6 +355,20 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   download instead of an error. The fallback fetches the page a second time, for its
   `<source>`: sharing one fetch between `CastroTranscriber` and `Downloader` was not worth the
   coupling for a page of a few kilobytes.
+- **Podcast pages give the audio URL.** Observed 2026-12-10, all fetched without cookies or
+  JavaScript. `classify_url` routes only episode links; a show page stays "web".
+  - **Overcast** (`overcast.fm/+<id>`): the page's `<audio><source src>`, as on Castro. The
+    `src` can end in `#t=0`; libcurl never sends a fragment, so it is left on.
+  - **Pocket Casts** (`pocketcasts.com/podcast/<slug>/<podcast uuid>/<slug>/<episode uuid>`):
+    `podcast-api.pocketcasts.com/podcast/full/<podcast uuid>` redirects to a gzipped JSON
+    file listing **every** episode of the podcast (3,410 on the one checked), each with its
+    `uuid` and audio `url`. The API is unofficial; it was chosen over the episode page's
+    `<a download>` link because JSON outlives a markup change.
+  - **Apple Podcasts** (`podcasts.apple.com/<cc>/podcast/<slug>/id<show>?i=<episode>`): the
+    page embeds `<script id="serialized-server-data">` JSON; the node whose `adamId` equals
+    `i` carries `mediaEnclosures[].streamUrl`. The official iTunes Lookup API
+    (`entity=podcastEpisode`) is **rejected**: it returns at most the 200 newest episodes,
+    so an older episode is not found.
 - **Redirects are resolved before parsing, behind an SSRF guard.** `UrlResolver.resolve` sends
   streamed, browser-impersonated GETs on one session through one proxy (bodies never read) and
   hands the parsers the final URL. It follows the chain itself (`allow_redirects=False`),

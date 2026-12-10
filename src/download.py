@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import math
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
+from urllib.parse import parse_qs, urlsplit
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests
@@ -36,7 +38,7 @@ tenacity_logger = cast("tenacity_utils.LoggerProtocol", logger)
 
 
 class Downloader:
-    """Downloads media from YouTube, Castro, and Telegram."""
+    """Downloads media from YouTube, podcast services, and Telegram."""
 
     def __init__(self, tg_api_token: str) -> None:
         """Store the injected Telegram bot API token."""
@@ -157,21 +159,36 @@ class Downloader:
         before_sleep=before_sleep_log(tenacity_logger, log_level=logging.WARNING),
         reraise=False,
     )
-    def download_castro(self, url: str) -> str:
-        """Scrape a Castro episode page for its audio URL and stream it to a file.
+    def download_podcast(self, url: str, kind: str) -> str:
+        """Find a podcast episode's audio URL and stream the audio to a file.
 
-        The bytes are stored as fetched, with no transcoding; the `.mp3` temp name
-        reflects the common case, not a verified container.
+        `kind` is the `classify_url` kind of `url`. The bytes are stored as
+        fetched, with no transcoding; the `.mp3` temp name reflects the common
+        case, not a verified container.
 
         Raises:
-            ValueError: If the audio source tag or URL is missing on the page.
-            TypeError: If the page's source `src` is not a string.
+            ValueError: If the page or feed does not give the episode's audio URL.
+            TypeError: If the audio URL found is not a string.
             HTTPError: If the HTTP request fails.
             RetryError: If SSL/connection/timeout failures persist after retries.
 
         """
         temporary_file_name = generate_temporary_name(ext=".mp3")
         logger.debug("Parsing URL...")
+        if kind == "pocketcasts":
+            audio_url = self._pocketcasts_audio_url(url)
+        elif kind == "apple_podcasts":
+            audio_url = self._apple_podcasts_audio_url(url)
+        else:
+            audio_url = self._source_tag_audio_url(url, kind.capitalize())
+        logger.debug("URL parsed! Starting download...")
+        self._stream_to_file(requote_uri(audio_url), temporary_file_name)
+        logger.debug("File downloaded...")
+        return temporary_file_name
+
+    @staticmethod
+    def _fetch(url: str) -> bytes:
+        """GET `url` and return the response body."""
         response = requests.get(
             requote_uri(url),
             impersonate="chrome",
@@ -180,24 +197,67 @@ class Downloader:
         )
         try:
             response.raise_for_status()
-            soup = BeautifulSoup(response.content, "html.parser")
+            return response.content
         finally:
             response.close()
+
+    @classmethod
+    def _source_tag_audio_url(cls, url: str, service: str) -> str:
+        """Return the `src` of the first `<source>` on an episode page."""
+        soup = BeautifulSoup(cls._fetch(url), "html.parser")
         source_tag = soup.source
         if source_tag is None:
-            msg = "Audio source tag not found in Castro page."
+            msg = f"Audio source tag not found in {service} page."
             raise ValueError(msg)
         audio_url = source_tag.get("src")
         if not audio_url:
-            msg = "Audio URL not found in Castro page."
+            msg = f"Audio URL not found in {service} page."
             raise ValueError(msg)
         if not isinstance(audio_url, str):
             msg = "Audio URL is not a string."
             raise TypeError(msg)
-        logger.debug("URL parsed! Starting download...")
-        self._stream_to_file(requote_uri(audio_url), temporary_file_name)
-        logger.debug("File downloaded...")
-        return temporary_file_name
+        return audio_url
+
+    @classmethod
+    def _pocketcasts_audio_url(cls, url: str) -> str:
+        """Look up a Pocket Casts episode's audio URL in its podcast's episode list."""
+        # See architecture.md → *Podcast pages give the audio URL*.
+        segments = urlsplit(url).path.strip("/").split("/")
+        podcast_uuid, episode_uuid = segments[2], segments[4]
+        feed = json.loads(
+            cls._fetch(
+                f"https://podcast-api.pocketcasts.com/podcast/full/{podcast_uuid}",
+            ),
+        )
+        for episode in feed["podcast"]["episodes"]:
+            if episode.get("uuid") == episode_uuid and episode.get("url"):
+                return cast("str", episode["url"])
+        msg = "Episode not found in Pocket Casts podcast."
+        raise ValueError(msg)
+
+    @classmethod
+    def _apple_podcasts_audio_url(cls, url: str) -> str:
+        """Read an Apple Podcasts episode's audio URL from the page's embedded JSON."""
+        # See architecture.md → *Podcast pages give the audio URL*.
+        episode_id = parse_qs(urlsplit(url).query)["i"][0]
+        soup = BeautifulSoup(cls._fetch(url), "html.parser")
+        script = soup.find("script", id="serialized-server-data")
+        if script is None or not script.string:
+            msg = "Episode data not found in Apple Podcasts page."
+            raise ValueError(msg)
+        nodes: list[Any] = [json.loads(script.string)]
+        while nodes:
+            node = nodes.pop()
+            if isinstance(node, dict):
+                if str(node.get("adamId")) == episode_id:
+                    for enclosure in node.get("mediaEnclosures") or []:
+                        if enclosure.get("streamUrl"):
+                            return cast("str", enclosure["streamUrl"])
+                nodes.extend(node.values())
+            elif isinstance(node, list):
+                nodes.extend(node)
+        msg = "Audio URL not found in Apple Podcasts page."
+        raise ValueError(msg)
 
     @retry(
         stop=stop_after_attempt(3),

@@ -23,6 +23,7 @@ from domain import format_prefixed_summary
 from exceptions import FetchTranscriptError
 from prompts import PROMPTS
 from utils import (
+    PODCAST_KINDS,
     classify_url,
     clean_up,
     compress_audio,
@@ -206,7 +207,7 @@ class Summarizer:
         data: str | File,
         settings: SummarySettings,
     ) -> str:
-        """Generate a summary from a YouTube/Castro URL, a Telegram file, or a path.
+        """Generate a summary from a YouTube or podcast URL, a Telegram file, or a path.
 
         Returns:
             str: The summary, prefixed with the source-provenance emoji of the
@@ -234,7 +235,7 @@ class Summarizer:
                     download = partial(self._downloader.download_yt, proxies=proxies)
                 else:
                     get_transcript = self._castro_transcriber.get_transcript
-                    download = self._downloader.download_castro
+                    download = partial(self._downloader.download_podcast, kind=kind)
                 try:
                     transcript_result = get_transcript(data)
                 except (FetchTranscriptError, ValueError) as e:
@@ -251,6 +252,8 @@ class Summarizer:
                         ),
                     )
                 data = download(data)
+            elif kind in PODCAST_KINDS:
+                data = self._downloader.download_podcast(data, kind=kind)
         if isinstance(data, File):
             data = self._downloader.download_tg(data)
 
