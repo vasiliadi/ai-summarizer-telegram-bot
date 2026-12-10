@@ -672,6 +672,19 @@ def test_stream_to_file_public_only_rejects_dead_end_3xx(
     mock_open.assert_not_called()
 
 
+def test_stream_to_file_public_only_rejects_malformed_location(mocker, downloader):
+    """Test an unparseable redirect target is the no-audio error, not ValueError."""
+    mocker.patch(
+        "download.requests.get",
+        return_value=_audio_response(mocker, status=302, location="https://["),
+    )
+
+    with pytest.raises(PodcastAudioNotFoundError, match="invalid address") as exc:
+        downloader._stream_to_file("https://a.link/ep.mp3", "d", public_only=True)
+
+    assert isinstance(exc.value.__cause__, ValueError)
+
+
 def test_download_podcast_apple_skips_non_list_enclosures(mocker, downloader):
     """Test a malformed mediaEnclosures value is skipped, not a TypeError."""
     data = {

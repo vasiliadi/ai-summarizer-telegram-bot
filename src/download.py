@@ -114,7 +114,11 @@ class Downloader:
                     if r.status_code not in cls._REDIRECT_CODES or not location:
                         msg = "Audio URL redirects nowhere."
                         raise PodcastAudioNotFoundError(msg)
-                    url = requote_uri(urljoin(url, location))
+                    try:
+                        url = requote_uri(urljoin(url, location))
+                    except ValueError as e:
+                        msg = "Audio URL redirects to an invalid address."
+                        raise PodcastAudioNotFoundError(msg) from e
                     continue
                 try:
                     r.raise_for_status()
