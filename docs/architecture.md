@@ -122,7 +122,7 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `handlers.py` | `MessageHandlers` — per-content-type handlers. Media validation, builds `SummarySettings` from the user record, picks the summarize path. |
 | `summary.py` | `Summarizer` — the core summarization orchestrator. Owns the input-type branching and media download/cleanup lifecycle, assembles the message content, and calls the injected `LLMClient.run`. |
 | `llm.py` | `LLMClient` — the one place a model is called. `run` turns the instructions, the user's thinking level and the content parts into a single chat-completions request on the injected `openai` client; `build_file_part` references an uploaded document by id. A text run goes through `chat.completions.create`, a run carrying a file through the client's generic `post` (see Tracing below). It never consults `MODEL_SPECS`, so the eval harness runs unregistered ids on it as is. |
-| `transcription.py` | `AudioTranscriber` (MAI-Transcribe-2.5 on OpenRouter) + `YouTubeTranscriber` (orchestrator over `ApiBackend` primary → `YtDlpBackend` fallback, mirroring `parsing.py`'s `ParserBackend`; an empty or whitespace-only transcript counts as a backend failure, so it falls through too) + `CastroTranscriber` (scrapes the transcript off a Castro episode page). |
+| `transcription.py` | `AudioTranscriber` (MAI-Transcribe-2.5 on OpenRouter) + `YouTubeTranscriber` (orchestrator over `ApiBackend` primary → `YtDlpBackend` fallback, mirroring `parsing.py`'s `ParserBackend`; an empty or whitespace-only transcript counts as a backend failure, so it falls through too) + `CastroTranscriber` (scrapes the transcript off a Castro episode page) + `PocketCastsTranscriber` (fetches the publisher's transcript file Pocket Casts lists for an episode). |
 | `download.py` | `Downloader` — YouTube audio (yt-dlp→mp3), podcast audio (`download_podcast`: finds the episode's audio URL per service, then streams it; for Castro the fallback for an episode without a transcript), Telegram file fetch. |
 | `parsing.py` | `WebParser` — webpage text extraction: `UrlResolver` follows redirects first, then Exa primary → Tavily fallback; each backend's output is block-page checked by JEV (`BlockedPageDetector`). |
 | `services.py` | `Messenger` (Telegram send with retry + 4096-unit chunking), `QuotaManager` (rate limits), `OpenRouterFiles` (document upload/delete on OpenRouter's Files API), `Tracer` (names, tags and adds settings metadata to the Langfuse trace for a message, if one is opened). |
@@ -168,9 +168,11 @@ skips the download and reaches `compress_audio` with the URL string as its file 
 - **Castro URL** → try transcript (`CastroTranscriber.get_transcript`); on
   success summarize the transcript. On failure → `Downloader.download_podcast`
   audio, then the file path below.
-- **Overcast, Pocket Casts or Apple Podcasts URL** → `Downloader.download_podcast`
-  audio, then the file path below. No transcript is tried: none of their pages was found
-  to serve one.
+- **Pocket Casts URL** → try transcript (`PocketCastsTranscriber.get_transcript`); on
+  success summarize the transcript. On failure → `Downloader.download_podcast` audio, then
+  the file path below.
+- **Overcast or Apple Podcasts URL** → `Downloader.download_podcast` audio, then the file
+  path below. No transcript is tried: neither service was found to serve one.
 `summarize` runs the non-consuming quota pre-check before any of these, so an exhausted user
 triggers no transcript fetch or download.
 
@@ -182,8 +184,8 @@ triggers no transcript fetch or download.
   `AudioTranscriber.transcribe` (OpenRouter) → `summarize_text` with the user's model.
 
 Spoken content therefore has one route — a transcript — and one fallback: the source's
-own transcript first (YouTube, Castro), MAI-Transcribe-2.5 when there is none or the
-service gives none (Overcast, Pocket Casts, Apple Podcasts). Every other
+own transcript first (YouTube, Castro, Pocket Casts), MAI-Transcribe-2.5 when there is none
+or the service gives none (Overcast, Apple Podcasts). Every other
 audio and video message is transcribed, so its cost and latency apply to it.
 
 ### Modality routing
@@ -215,8 +217,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 |--------|--------|
 | 📺 | YouTube transcript via `youtube_transcript_api` (primary) |
 | 📹 | YouTube transcript via yt-dlp (fallback) |
-| 🎙️ | Castro's own transcript, scraped from the episode page |
-| 📝 | Audio transcription via MAI-Transcribe-2.5 on OpenRouter — audio, voice, video, video notes, Overcast, Pocket Casts and Apple Podcasts, and Castro or YouTube without a transcript |
+| 🎙️ | The podcast's own transcript: scraped from a Castro episode page, or the file Pocket Casts lists for the episode |
+| 📝 | Audio transcription via MAI-Transcribe-2.5 on OpenRouter — audio, voice, video, video notes, Overcast and Apple Podcasts, and Castro, Pocket Casts or YouTube without a transcript |
 | 🌐 | Webpage via Exa |
 | 🕸️ | Webpage via Tavily (fallback) |
 
@@ -364,6 +366,16 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     file listing **every** episode of the podcast (3,410 on the one checked), each with its
     `uuid` and audio `url`. The API is unofficial; it was chosen over the episode page's
     `<a download>` link because JSON outlives a markup change.
+    The transcript comes from `podcast-api.pocketcasts.com/mobile/show_notes/full/<podcast uuid>`,
+    the endpoint the web player reads (about 2 MB for 3,410 episodes, as it also carries show
+    notes). An episode's `transcripts` lists the publisher's files from the feed's
+    `<podcast:transcript>` (97 of 557 Sales Gravy episodes, all `text/vtt`, on public S3).
+    `PocketCastsTranscriber` picks one by type in the web player's order (VTT, SRT, JSON, HTML)
+    and passes the file through as is, timestamps included, as `CastroTranscriber` does. The
+    separate `pocket_casts_transcripts` entry and the episode's `has_generated_transcript` flag
+    are Pocket Casts' own generated transcripts: Plus-only, and their
+    `shownotes.pocketcasts.com/generated_transcripts/…` URL answers 403 without a login, so they
+    are ignored. Any failure is a `FetchTranscriptError`, which falls back to the audio download.
   - **Apple Podcasts** (`podcasts.apple.com/<cc>/podcast/<slug>/id<show>?i=<episode>`): the
     page embeds `<script id="serialized-server-data">` JSON; the node whose `adamId` equals
     `i` carries `mediaEnclosures[].streamUrl`. The official iTunes Lookup API

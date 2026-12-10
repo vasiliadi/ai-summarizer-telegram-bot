@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -501,3 +502,76 @@ class CastroTranscriber:
             msg = "Castro episode page has no transcript"
             raise FetchTranscriptError(msg)
         return PrefixedText(text=text, prefix=self.prefix)
+
+
+class PocketCastsTranscriber:
+    """Reads the publisher's transcript Pocket Casts lists for an episode."""
+
+    prefix = "🎙️"
+    _TIMEOUT: ClassVar[int] = 30
+    _TYPE_PREFERENCE: ClassVar[tuple[str, ...]] = (
+        "text/vtt",
+        "application/srt",
+        "application/x-subrip",
+        "application/json",
+        "text/html",
+    )
+
+    def get_transcript(self, url: str) -> PrefixedText:
+        """Fetch the transcript file the podcast's feed links for this episode, as is.
+
+        Raises:
+            FetchTranscriptError: If the episode has no transcript or a fetch fails.
+
+        """
+        # See architecture.md → *Podcast pages give the audio URL*.
+        segments = urlsplit(url).path.strip("/").split("/")
+        podcast_uuid, episode_uuid = segments[2], segments[4]
+        try:
+            notes = json.loads(
+                self._fetch(
+                    f"https://podcast-api.pocketcasts.com/mobile/show_notes/full/{podcast_uuid}",
+                ),
+            )
+            episode = next(
+                (
+                    ep
+                    for ep in notes["podcast"]["episodes"]
+                    if ep.get("uuid") == episode_uuid
+                ),
+                {},
+            )
+            transcripts = [t for t in episode.get("transcripts") or [] if t.get("url")]
+            if not transcripts:
+                msg = "Pocket Casts episode has no transcript"
+                raise FetchTranscriptError(msg)
+            transcript = min(transcripts, key=self._type_rank)
+            text = self._fetch(transcript["url"]).decode()
+        except (RequestException, ValueError, KeyError) as e:
+            msg = "Failed to fetch the Pocket Casts transcript"
+            raise FetchTranscriptError(msg) from e
+        if not text.strip():
+            msg = "Pocket Casts episode has no transcript"
+            raise FetchTranscriptError(msg)
+        return PrefixedText(text=text, prefix=self.prefix)
+
+    @classmethod
+    def _type_rank(cls, transcript: dict[str, str]) -> int:
+        mime = transcript.get("type", "")
+        if mime in cls._TYPE_PREFERENCE:
+            return cls._TYPE_PREFERENCE.index(mime)
+        return len(cls._TYPE_PREFERENCE)
+
+    @classmethod
+    def _fetch(cls, url: str) -> bytes:
+        response = curl_requests.get(
+            requote_uri(url),
+            impersonate="chrome",
+            verify=True,
+            timeout=cls._TIMEOUT,
+        )
+        try:
+            response.raise_for_status()
+            return response.content
+        finally:
+            response.close()

@@ -298,7 +298,7 @@ bot needs. What reaches the model depends on the content:
   to the model you chose, and deleted afterwards. A model registered as unable to read files
   is replaced by the default model for that one message. Your saved model is not changed, and
   `/myinfo` keeps reporting it.
-- **Webpages and YouTube or Castro transcripts** are text already, so they always go to the
+- **Webpages and YouTube, Castro or Pocket Casts transcripts** are text already, so they always go to the
   model you chose.
 
 ### Prompt data and training

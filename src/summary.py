@@ -38,7 +38,12 @@ if TYPE_CHECKING:
     from download import Downloader
     from llm import LLMClient
     from services import OpenRouterFiles, QuotaManager
-    from transcription import AudioTranscriber, CastroTranscriber, YouTubeTranscriber
+    from transcription import (
+        AudioTranscriber,
+        CastroTranscriber,
+        PocketCastsTranscriber,
+        YouTubeTranscriber,
+    )
 
 logger = logging.getLogger(__name__)
 tenacity_logger = cast("tenacity_utils.LoggerProtocol", logger)
@@ -56,6 +61,7 @@ class Summarizer:
         audio_transcriber: AudioTranscriber,
         yt_transcriber: YouTubeTranscriber,
         castro_transcriber: CastroTranscriber,
+        pocketcasts_transcriber: PocketCastsTranscriber,
     ) -> None:
         """Store the injected collaborators used to build a summary."""
         self._quota_manager = quota_manager
@@ -65,6 +71,7 @@ class Summarizer:
         self._audio_transcriber = audio_transcriber
         self._yt_transcriber = yt_transcriber
         self._castro_transcriber = castro_transcriber
+        self._pocketcasts_transcriber = pocketcasts_transcriber
 
     def _summarize_uploaded_file(
         self,
@@ -224,7 +231,7 @@ class Summarizer:
         )
         if isinstance(data, str):
             kind = classify_url(data)
-            if kind in ("youtube", "castro"):
+            if kind in ("youtube", "castro", "pocketcasts"):
                 if kind == "youtube":
                     # One rotation for the whole chain: no step reuses the last proxy.
                     proxies = proxy_rotation()
@@ -234,7 +241,12 @@ class Summarizer:
                     )
                     download = partial(self._downloader.download_yt, proxies=proxies)
                 else:
-                    get_transcript = self._castro_transcriber.get_transcript
+                    transcriber = (
+                        self._castro_transcriber
+                        if kind == "castro"
+                        else self._pocketcasts_transcriber
+                    )
+                    get_transcript = transcriber.get_transcript
                     download = partial(self._downloader.download_podcast, kind=kind)
                 try:
                     transcript_result = get_transcript(data)
