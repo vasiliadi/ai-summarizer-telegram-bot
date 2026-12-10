@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import json
 import logging
 import re
@@ -516,7 +517,12 @@ class PocketCastsTranscriber:
     prefix = "🎙️"
     _TIMEOUT: ClassVar[int] = 30
     _MAX_REQUESTS: ClassVar[int] = 10
+    _MAX_BYTES: ClassVar[int] = 5 * 1024 * 1024
     _REDIRECT_CODES: ClassVar[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
+    _CHARSET_RE: ClassVar[re.Pattern[str]] = re.compile(
+        r"charset=([\w.:-]+)",
+        re.IGNORECASE,
+    )
     _TYPE_PREFERENCE: ClassVar[tuple[str, ...]] = (
         "text/vtt",
         "application/srt",
@@ -540,10 +546,10 @@ class PocketCastsTranscriber:
                     f"https://podcast-api.pocketcasts.com/mobile/show_notes/full/{podcast_uuid}",
                 ),
             )
-            episode = pocketcasts_episode(notes, episode_uuid)
+            listed = pocketcasts_episode(notes, episode_uuid).get("transcripts")
             transcripts = [
                 t
-                for t in episode.get("transcripts") or []
+                for t in (listed if isinstance(listed, list) else [])
                 if isinstance(t, dict) and isinstance(t.get("url"), str) and t["url"]
             ]
             if not transcripts:
@@ -555,8 +561,8 @@ class PocketCastsTranscriber:
                 (t for t in transcripts if t.get("language") == language),
                 key=self._type_rank,
             )
-            text = self._fetch_public(transcript["url"]).decode(errors="replace")
-        except (RequestException, ValueError) as e:
+            text = self._fetch_public(transcript["url"])
+        except (RequestException, ValueError, LookupError) as e:
             msg = "Failed to fetch the Pocket Casts transcript"
             raise FetchTranscriptError(msg) from e
         if not text.strip():
@@ -572,8 +578,16 @@ class PocketCastsTranscriber:
         return len(cls._TYPE_PREFERENCE)
 
     @classmethod
-    def _fetch_public(cls, url: str) -> bytes:
-        """GET a publisher-supplied URL, refusing any non-public redirect hop."""
+    def _fetch_public(cls, url: str) -> str:
+        """GET a publisher-supplied text file, refusing non-public hops and big bodies.
+
+        Raises:
+            FetchTranscriptError: On a non-public hop, too many redirects, or a body
+                over `_MAX_BYTES`.
+            UnicodeDecodeError: If the body is not in its declared charset or UTF-8.
+            LookupError: If the declared charset is unknown.
+
+        """
         # See architecture.md → *Podcast pages give the audio URL*.
         for _ in range(cls._MAX_REQUESTS):
             if not is_public_url(url):
@@ -585,6 +599,7 @@ class PocketCastsTranscriber:
                 verify=True,
                 timeout=cls._TIMEOUT,
                 allow_redirects=False,
+                stream=True,
             )
             try:
                 location = response.headers.get("location")
@@ -592,11 +607,27 @@ class PocketCastsTranscriber:
                     url = urljoin(url, location)
                     continue
                 response.raise_for_status()
-                return response.content
+                body = bytearray()
+                for chunk in response.iter_content(chunk_size=8192):
+                    body += chunk
+                    if len(body) > cls._MAX_BYTES:
+                        msg = "Pocket Casts transcript is too large"
+                        raise FetchTranscriptError(msg)
+                charset = cls._CHARSET_RE.search(
+                    response.headers.get("content-type") or "",
+                )
+                return cls._decode(bytes(body), charset[1] if charset else None)
             finally:
                 response.close()
         msg = "Too many redirects for the Pocket Casts transcript"
         raise FetchTranscriptError(msg)
+
+    @staticmethod
+    def _decode(body: bytes, charset: str | None) -> str:
+        """Decode by BOM, then the declared charset, then UTF-8; never lossily."""
+        if body.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            return body.decode("utf-16")
+        return body.decode(charset or "utf-8-sig")
 
     @classmethod
     def _fetch(cls, url: str) -> bytes:

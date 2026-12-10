@@ -96,6 +96,7 @@ def test_download_tg_happy_path(mocker, downloader):
         impersonate="chrome",
         verify=True,
         timeout=(30, 120),
+        allow_redirects=True,
     )
     mock_resp.iter_content.assert_called_once_with(chunk_size=8192)
     mock_resp.raise_for_status.assert_called_once()
@@ -462,7 +463,11 @@ def test_download_podcast_overcast_reads_source_tag(mocker, downloader):
 
     result = downloader.download_podcast("https://overcast.fm/+AA8GVBlKoJo", "overcast")
 
-    mock_stream.assert_called_once_with("https://audio.link/ep.mp3#t=0", result)
+    mock_stream.assert_called_once_with(
+        "https://audio.link/ep.mp3#t=0",
+        result,
+        public_only=True,
+    )
 
 
 def test_download_podcast_overcast_missing_source_names_overcast(mocker, downloader):
@@ -496,7 +501,11 @@ def test_download_podcast_pocketcasts_finds_episode_in_feed(mocker, downloader):
     assert mock_get.call_args.args[0] == (
         f"https://podcast-api.pocketcasts.com/podcast/full/{PODCAST_UUID}"
     )
-    mock_stream.assert_called_once_with("https://audio.link/ep.mp3", result)
+    mock_stream.assert_called_once_with(
+        "https://audio.link/ep.mp3",
+        result,
+        public_only=True,
+    )
 
 
 def test_download_podcast_pocketcasts_missing_episode(mocker, downloader):
@@ -539,7 +548,11 @@ def test_download_podcast_apple_matches_episode_id(mocker, downloader):
 
     result = downloader.download_podcast(APPLE_URL, "apple_podcasts")
 
-    mock_stream.assert_called_once_with("https://audio.link/ep.mp3", result)
+    mock_stream.assert_called_once_with(
+        "https://audio.link/ep.mp3",
+        result,
+        public_only=True,
+    )
 
 
 def test_download_podcast_apple_missing_server_data(mocker, downloader):
@@ -561,22 +574,104 @@ def test_download_podcast_apple_episode_without_stream_url(mocker, downloader):
         downloader.download_podcast(APPLE_URL, "apple_podcasts")
 
 
+def _audio_response(mocker, status=200, location=None):
+    """Return a mocked audio response with `status` and an optional Location."""
+    response = mocker.MagicMock()
+    response.status_code = status
+    response.headers = {"location": location} if location else {}
+    response.iter_content.return_value = [b"audio"]
+    return response
+
+
 def test_download_podcast_refuses_non_public_audio_url(
     mocker,
     downloader,
     public_urls,
 ):
-    """Test download_podcast never streams an audio URL on a non-public address."""
+    """Test download_podcast never requests an audio URL on a non-public address."""
     public_urls.return_value = False
     page = _page(mocker, b'<audio><source src="http://169.254.169.254/x"></audio>')
-    mocker.patch("download.requests.get", return_value=page)
+    mock_get = mocker.patch("download.requests.get", return_value=page)
     mocker.patch("download.requote_uri", side_effect=lambda x: x)
-    mock_stream = mocker.patch.object(Downloader, "_stream_to_file")
 
     with pytest.raises(PodcastAudioNotFoundError, match="not a public address"):
         downloader.download_podcast("https://overcast.fm/+AA8GVBlKoJo", "overcast")
 
-    mock_stream.assert_not_called()
+    mock_get.assert_called_once()
+
+
+def test_stream_to_file_public_only_follows_public_redirects(mocker, downloader):
+    """Test each audio redirect hop is requested with redirects off, then streamed."""
+    mock_get = mocker.patch(
+        "download.requests.get",
+        side_effect=[
+            _audio_response(mocker, status=302, location="/final.mp3"),
+            _audio_response(mocker),
+        ],
+    )
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+    mock_open = mocker.patch("pathlib.Path.open", mocker.mock_open())
+
+    downloader._stream_to_file("https://a.link/ep.mp3", "dest.mp3", public_only=True)
+
+    assert mock_get.call_args_list[1].args[0] == "https://a.link/final.mp3"
+    assert mock_get.call_args_list[1].kwargs["allow_redirects"] is False
+    mock_open().write.assert_called_once_with(b"audio")
+
+
+def test_stream_to_file_public_only_refuses_private_redirect(
+    mocker,
+    downloader,
+    public_urls,
+):
+    """Test a redirect to an internal address is refused before it is requested."""
+    public_urls.side_effect = lambda u: "10.0.0.1" not in u
+    mock_get = mocker.patch(
+        "download.requests.get",
+        return_value=_audio_response(mocker, status=302, location="http://10.0.0.1/"),
+    )
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+
+    with pytest.raises(PodcastAudioNotFoundError, match="not a public address"):
+        downloader._stream_to_file("https://a.link/ep.mp3", "d", public_only=True)
+
+    mock_get.assert_called_once()
+
+
+def test_stream_to_file_public_only_too_many_redirects(mocker, downloader):
+    """Test an endless audio redirect loop gives up with the no-audio error."""
+    mocker.patch(
+        "download.requests.get",
+        side_effect=[_audio_response(mocker, 301, "/again") for _ in range(10)],
+    )
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+
+    with pytest.raises(PodcastAudioNotFoundError, match="Too many redirects"):
+        downloader._stream_to_file("https://a.link/ep.mp3", "d", public_only=True)
+
+
+def test_download_podcast_apple_skips_non_list_enclosures(mocker, downloader):
+    """Test a malformed mediaEnclosures value is skipped, not a TypeError."""
+    data = {
+        "data": [
+            {"adamId": "1000805934894", "mediaEnclosures": 5},
+            {
+                "adamId": "1000805934894",
+                "mediaEnclosures": [{"streamUrl": "https://audio.link/ep.mp3"}],
+            },
+        ],
+    }
+    mocker.patch("download.requests.get", return_value=_page(mocker, _apple_page(data)))
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+    mock_stream = mocker.patch.object(Downloader, "_stream_to_file")
+
+    result = downloader.download_podcast(APPLE_URL, "apple_podcasts")
+
+    mock_stream.assert_called_once_with(
+        "https://audio.link/ep.mp3",
+        result,
+        public_only=True,
+    )
 
 
 def test_download_podcast_overcast_skips_non_audio_source(mocker, downloader):
@@ -592,7 +687,11 @@ def test_download_podcast_overcast_skips_non_audio_source(mocker, downloader):
 
     result = downloader.download_podcast("https://overcast.fm/+AA8GVBlKoJo", "overcast")
 
-    mock_stream.assert_called_once_with("https://audio.link/ep.mp3", result)
+    mock_stream.assert_called_once_with(
+        "https://audio.link/ep.mp3",
+        result,
+        public_only=True,
+    )
 
 
 @pytest.mark.parametrize(
@@ -624,7 +723,11 @@ def test_download_podcast_apple_skips_non_dict_enclosure(mocker, downloader):
 
     result = downloader.download_podcast(APPLE_URL, "apple_podcasts")
 
-    mock_stream.assert_called_once_with("https://audio.link/ep.mp3", result)
+    mock_stream.assert_called_once_with(
+        "https://audio.link/ep.mp3",
+        result,
+        public_only=True,
+    )
 
 
 def test_download_tg_retries_on_timeout(mocker, downloader):

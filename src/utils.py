@@ -105,7 +105,7 @@ def _is_pocketcasts_episode_path(segments: list[str]) -> bool:
 def pocketcasts_uuids(url: str) -> tuple[str, str]:
     """Return the (podcast uuid, episode uuid) of a "pocketcasts" `classify_url` URL."""
     segments = urlsplit(url).path.strip("/").split("/")
-    return segments[2], segments[4]
+    return segments[2].lower(), segments[4].lower()
 
 
 def pocketcasts_episode(data: Any, episode_uuid: str) -> dict[str, Any]:  # noqa: ANN401
@@ -113,7 +113,10 @@ def pocketcasts_episode(data: Any, episode_uuid: str) -> dict[str, Any]:  # noqa
     podcast = data.get("podcast") if isinstance(data, dict) else None
     episodes = podcast.get("episodes") if isinstance(podcast, dict) else None
     for episode in episodes if isinstance(episodes, list) else []:
-        if isinstance(episode, dict) and episode.get("uuid") == episode_uuid:
+        if (
+            isinstance(episode, dict)
+            and str(episode.get("uuid")).lower() == episode_uuid.lower()
+        ):
             return episode
     return {}
 

@@ -1139,12 +1139,17 @@ def _show_notes(transcripts, uuid=PC_EPISODE):
     return json.dumps({"podcast": {"episodes": episodes}}).encode()
 
 
-def _pc_response(mocker, body=b"", status=200, location=None):
-    """Return a mocked response with `body`, `status` and an optional Location."""
+def _pc_response(mocker, body=b"", status=200, location=None, content_type=None):
+    """Return a mocked response with `body`, `status` and optional headers."""
     response = mocker.MagicMock()
     response.content = body
+    response.iter_content.return_value = [body]
     response.status_code = status
-    response.headers = {"location": location} if location else {}
+    response.headers = {}
+    if location:
+        response.headers["location"] = location
+    if content_type:
+        response.headers["content-type"] = content_type
     return response
 
 
@@ -1241,17 +1246,67 @@ def test_pocketcasts_transcript_prefers_the_first_listed_language(mocker):
     assert get.call_args_list[1].args[0] == "https://t/en.vtt"
 
 
-def test_pocketcasts_transcript_non_utf8_is_decoded_leniently(mocker):
-    """Test a transcript in another encoding is kept, not dropped for the audio path."""
+def test_pocketcasts_transcript_honours_declared_charset(mocker):
+    """Test a transcript in a declared non-UTF-8 charset is decoded, not mangled."""
     _mock_pocketcasts(
         mocker,
         _show_notes([{"url": "https://t/ep.srt"}]),
-        "Привет".encode("cp1251"),
+        _pc_response(
+            mocker,
+            "Привет".encode("cp1251"),
+            content_type="text/plain; charset=windows-1251",
+        ),
     )
 
-    result = PocketCastsTranscriber().get_transcript(PC_URL)
+    assert PocketCastsTranscriber().get_transcript(PC_URL).text == "Привет"
 
-    assert result.text.strip()
+
+def test_pocketcasts_transcript_utf16_bom_is_decoded(mocker):
+    """Test a UTF-16 transcript is recognised by its byte-order mark."""
+    _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "https://t/ep.vtt"}]),
+        "WEBVTT Привет".encode("utf-16"),
+    )
+
+    assert PocketCastsTranscriber().get_transcript(PC_URL).text == "WEBVTT Привет"
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [None, "text/vtt; charset=no-such-codec"],
+    ids=["undeclared non-UTF-8", "unknown charset"],
+)
+def test_pocketcasts_transcript_undecodable_falls_back(mocker, content_type):
+    """Test a transcript that cannot be decoded raises, so the audio path runs."""
+    _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "https://t/ep.srt"}]),
+        _pc_response(mocker, "Привет".encode("cp1251"), content_type=content_type),
+    )
+
+    with pytest.raises(FetchTranscriptError, match="Failed to fetch"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+
+def test_pocketcasts_transcript_too_large_falls_back(mocker):
+    """Test a body over the cap stops being read and raises for the audio path."""
+    response = _pc_response(mocker)
+    response.iter_content.return_value = iter([b"x" * (4 * 1024 * 1024)] * 3)
+    _mock_pocketcasts(mocker, _show_notes([{"url": "https://t/big.vtt"}]), response)
+
+    with pytest.raises(FetchTranscriptError, match="too large"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+    response.close.assert_called_once()
+
+
+def test_pocketcasts_transcript_non_list_metadata_counts_as_none(mocker):
+    """Test a malformed transcripts value is treated as no transcript, not TypeError."""
+    _mock_pocketcasts(mocker, _show_notes(5))
+
+    with pytest.raises(FetchTranscriptError, match="has no transcript"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
 
 
 def test_pocketcasts_transcript_refuses_non_public_url(mocker):

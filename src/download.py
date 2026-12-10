@@ -5,8 +5,8 @@ import json
 import logging
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
-from urllib.parse import parse_qs, urlsplit
+from typing import TYPE_CHECKING, ClassVar, cast
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests
@@ -46,6 +46,9 @@ tenacity_logger = cast("tenacity_utils.LoggerProtocol", logger)
 class Downloader:
     """Downloads media from YouTube, podcast services, and Telegram."""
 
+    _MAX_REQUESTS: ClassVar[int] = 10
+    _REDIRECT_CODES: ClassVar[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
+
     def __init__(self, tg_api_token: str) -> None:
         """Store the injected Telegram bot API token."""
         self._tg_api_token = tg_api_token
@@ -78,37 +81,57 @@ class Downloader:
 
         return str(min(audio_only_formats, key=sort_key)["format_id"])
 
-    @staticmethod
+    @classmethod
     def _stream_to_file(
+        cls,
         url: str,
         dest: str,
         timeout: tuple[float, float] = (30, 120),
+        *,
+        public_only: bool = False,
     ) -> None:
-        """GET `url` and stream the body to `dest` in 8 KB chunks."""
-        r = requests.get(
-            url,
-            stream=True,
-            impersonate="chrome",
-            verify=True,
-            timeout=timeout,
-        )
-        try:
+        """GET `url` and stream the body to `dest` in 8 KB chunks.
+
+        With `public_only`, redirects are followed one hop at a time and every hop
+        must pass `is_public_url` before it is requested.
+        """
+        # See architecture.md → *Podcast pages give the audio URL*.
+        for _ in range(cls._MAX_REQUESTS):
+            if public_only and not is_public_url(url):
+                msg = "Audio URL is not a public address."
+                raise PodcastAudioNotFoundError(msg)
+            r = requests.get(
+                url,
+                stream=True,
+                impersonate="chrome",
+                verify=True,
+                timeout=timeout,
+                allow_redirects=not public_only,
+            )
             try:
-                r.raise_for_status()
-            except HTTPError:
-                logger.exception("%s: status code", r.status_code)
-                raise
-            try:
-                with Path(dest).open("wb") as f:
-                    for chunk in r.iter_content(chunk_size=8192):
-                        if chunk:
-                            f.write(chunk)
-            except Exception:
-                with contextlib.suppress(OSError):
-                    Path(dest).unlink(missing_ok=True)
-                raise
-        finally:
-            r.close()
+                location = r.headers.get("location")
+                if public_only and r.status_code in cls._REDIRECT_CODES and location:
+                    url = requote_uri(urljoin(url, location))
+                    continue
+                try:
+                    r.raise_for_status()
+                except HTTPError:
+                    logger.exception("%s: status code", r.status_code)
+                    raise
+                try:
+                    with Path(dest).open("wb") as f:
+                        for chunk in r.iter_content(chunk_size=8192):
+                            if chunk:
+                                f.write(chunk)
+                except Exception:
+                    with contextlib.suppress(OSError):
+                        Path(dest).unlink(missing_ok=True)
+                    raise
+                return
+            finally:
+                r.close()
+        msg = "Too many redirects for the audio URL."
+        raise PodcastAudioNotFoundError(msg)
 
     @retry(
         stop=stop_after_attempt(2),
@@ -174,7 +197,7 @@ class Downloader:
 
         Raises:
             PodcastAudioNotFoundError: If the page or feed gives no audio URL, or
-                one that is not a public http(s) address.
+                the audio URL or one of its redirects is not a public address.
             TypeError: If the audio URL found is not a string.
             HTTPError: If the HTTP request fails.
             RetryError: If SSL/connection/timeout failures persist after retries.
@@ -188,12 +211,12 @@ class Downloader:
             audio_url = self._apple_podcasts_audio_url(url)
         else:
             audio_url = self._source_tag_audio_url(url, kind.capitalize())
-        if not is_public_url(audio_url):
-            # See architecture.md → *Podcast pages give the audio URL*.
-            msg = "Audio URL is not a public address."
-            raise PodcastAudioNotFoundError(msg)
         logger.debug("URL parsed! Starting download...")
-        self._stream_to_file(requote_uri(audio_url), temporary_file_name)
+        self._stream_to_file(
+            requote_uri(audio_url),
+            temporary_file_name,
+            public_only=True,
+        )
         logger.debug("File downloaded...")
         return temporary_file_name
 
@@ -260,7 +283,8 @@ class Downloader:
             node = nodes.pop()
             if isinstance(node, dict):
                 if str(node.get("adamId")) == episode_id:
-                    for enclosure in node.get("mediaEnclosures") or []:
+                    enclosures = node.get("mediaEnclosures")
+                    for enclosure in enclosures if isinstance(enclosures, list) else []:
                         stream_url = (
                             enclosure.get("streamUrl")
                             if isinstance(enclosure, dict)

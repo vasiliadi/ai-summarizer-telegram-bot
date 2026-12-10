@@ -376,8 +376,12 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     `PocketCastsTranscriber` keeps the entries in the first-listed entry's `language` (the
     feed puts the original first, translations after), picks one by type in the web player's
     order (VTT, SRT, JSON, HTML), and passes the file through as is, timestamps included, as
-    `CastroTranscriber` does. It decodes with `errors="replace"`: a file in another encoding
-    keeps most of its text instead of falling back to paid transcription. The
+    `CastroTranscriber` does. It decodes by BOM (UTF-16), then the `Content-Type` charset,
+    then UTF-8, never lossily: a file that does not decode, like one over 5 MB
+    (`_MAX_BYTES`, read streamed), falls back to the audio download. Decoding with
+    `errors="replace"` is **rejected**: an undeclared CP1251 file came out as replacement
+    characters that still passed the empty-text check, so the model got no text and no
+    audio fallback ran. The
     separate `pocket_casts_transcripts` entry and the episode's `has_generated_transcript` flag
     are Pocket Casts' own generated transcripts: Plus-only, and their
     `shownotes.pocketcasts.com/generated_transcripts/…` URL answers 403 without a login, so they
@@ -392,12 +396,13 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     (`entity=podcastEpisode`) is **rejected**: it returns at most the 200 newest episodes,
     so an older episode is not found.
   - **Publisher URLs are SSRF-checked.** The transcript and audio URLs come from the
-    publisher's feed, not from the service. `PocketCastsTranscriber` fetches the transcript
-    hop by hop with `allow_redirects=False`, checking each hop with `is_public_url`, like
-    `UrlResolver`, because its text reaches the model and the summary reaches the user.
-    `download_podcast` checks only the first audio URL and lets curl follow its redirects:
-    audio hosts chain through tracking redirects, and a non-audio body fails in ffmpeg rather
-    than reaching the model as text.
+    publisher's feed, not from the service. `PocketCastsTranscriber._fetch_public` and
+    `Downloader._stream_to_file(public_only=True)` follow redirects themselves
+    (`allow_redirects=False`, at most `_MAX_REQUESTS` requests), checking every hop with
+    `is_public_url` before requesting it, like `UrlResolver`. Audio hosts chain through
+    tracking redirects, so checking only the first URL is not enough: the request to a
+    private hop would already have been sent. Pocket Casts UUIDs are lowercased before the
+    episode lookup, as the API lists them in lowercase.
 - **Redirects are resolved before parsing, behind an SSRF guard.** `UrlResolver.resolve` sends
   streamed, browser-impersonated GETs on one session through one proxy (bodies never read) and
   hands the parsers the final URL. It follows the chain itself (`allow_redirects=False`),
