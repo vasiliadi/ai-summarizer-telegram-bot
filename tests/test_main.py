@@ -5,7 +5,7 @@ import pytest
 from tenacity import RetryError
 
 import main as main_module
-from exceptions import LimitExceededError, WebParseError
+from exceptions import LimitExceededError, PodcastAudioNotFoundError, WebParseError
 from helpers import make_app
 from main import BotApp, build_app
 
@@ -367,6 +367,26 @@ def test_handle_message_web_parse_error(message_factory, mocker):
     fakes.bot.reply_to.assert_called_once_with(
         msg,
         "Check provided URL, looks like the page is not available.",
+    )
+
+
+def test_handle_message_podcast_audio_not_found(message_factory, mocker):
+    """Test handle_message explains a podcast episode whose audio cannot be found."""
+    msg = message_factory(content_type="text", text="https://castro.fm/episode/abc")
+    app, fakes = make_app(mocker)
+    fakes.user_repo.select_user.return_value = mocker.MagicMock(approved=True)
+    mocker.patch.object(
+        app,
+        "process_message_content",
+        side_effect=PodcastAudioNotFoundError("Audio source tag not found"),
+    )
+
+    app.handle_message(msg)
+
+    fakes.bot.reply_to.assert_called_once_with(
+        msg,
+        "Could not find the episode's audio. Check the link; the episode "
+        "may be unavailable.",
     )
 
 

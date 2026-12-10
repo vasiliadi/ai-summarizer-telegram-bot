@@ -23,7 +23,13 @@ from tenacity import (
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
-from utils import generate_temporary_name
+from exceptions import PodcastAudioNotFoundError
+from utils import (
+    generate_temporary_name,
+    is_public_url,
+    pocketcasts_episode,
+    pocketcasts_uuids,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -167,7 +173,8 @@ class Downloader:
         case, not a verified container.
 
         Raises:
-            ValueError: If the page or feed does not give the episode's audio URL.
+            PodcastAudioNotFoundError: If the page or feed gives no audio URL, or
+                one that is not a public http(s) address.
             TypeError: If the audio URL found is not a string.
             HTTPError: If the HTTP request fails.
             RetryError: If SSL/connection/timeout failures persist after retries.
@@ -181,6 +188,10 @@ class Downloader:
             audio_url = self._apple_podcasts_audio_url(url)
         else:
             audio_url = self._source_tag_audio_url(url, kind.capitalize())
+        if not is_public_url(audio_url):
+            # See architecture.md → *Podcast pages give the audio URL*.
+            msg = "Audio URL is not a public address."
+            raise PodcastAudioNotFoundError(msg)
         logger.debug("URL parsed! Starting download...")
         self._stream_to_file(requote_uri(audio_url), temporary_file_name)
         logger.debug("File downloaded...")
@@ -203,16 +214,16 @@ class Downloader:
 
     @classmethod
     def _source_tag_audio_url(cls, url: str, service: str) -> str:
-        """Return the `src` of the first `<source>` on an episode page."""
+        """Return the `src` of the first `<audio>`'s `<source>` on an episode page."""
         soup = BeautifulSoup(cls._fetch(url), "html.parser")
-        source_tag = soup.source
+        source_tag = soup.select_one("audio source")
         if source_tag is None:
             msg = f"Audio source tag not found in {service} page."
-            raise ValueError(msg)
+            raise PodcastAudioNotFoundError(msg)
         audio_url = source_tag.get("src")
         if not audio_url:
             msg = f"Audio URL not found in {service} page."
-            raise ValueError(msg)
+            raise PodcastAudioNotFoundError(msg)
         if not isinstance(audio_url, str):
             msg = "Audio URL is not a string."
             raise TypeError(msg)
@@ -222,18 +233,17 @@ class Downloader:
     def _pocketcasts_audio_url(cls, url: str) -> str:
         """Look up a Pocket Casts episode's audio URL in its podcast's episode list."""
         # See architecture.md → *Podcast pages give the audio URL*.
-        segments = urlsplit(url).path.strip("/").split("/")
-        podcast_uuid, episode_uuid = segments[2], segments[4]
+        podcast_uuid, episode_uuid = pocketcasts_uuids(url)
         feed = json.loads(
             cls._fetch(
                 f"https://podcast-api.pocketcasts.com/podcast/full/{podcast_uuid}",
             ),
         )
-        for episode in feed["podcast"]["episodes"]:
-            if episode.get("uuid") == episode_uuid and episode.get("url"):
-                return cast("str", episode["url"])
-        msg = "Episode not found in Pocket Casts podcast."
-        raise ValueError(msg)
+        audio_url = pocketcasts_episode(feed, episode_uuid).get("url")
+        if not isinstance(audio_url, str) or not audio_url:
+            msg = "Episode not found in Pocket Casts podcast."
+            raise PodcastAudioNotFoundError(msg)
+        return audio_url
 
     @classmethod
     def _apple_podcasts_audio_url(cls, url: str) -> str:
@@ -244,20 +254,25 @@ class Downloader:
         script = soup.find("script", id="serialized-server-data")
         if script is None or not script.string:
             msg = "Episode data not found in Apple Podcasts page."
-            raise ValueError(msg)
+            raise PodcastAudioNotFoundError(msg)
         nodes: list[Any] = [json.loads(script.string)]
         while nodes:
             node = nodes.pop()
             if isinstance(node, dict):
                 if str(node.get("adamId")) == episode_id:
                     for enclosure in node.get("mediaEnclosures") or []:
-                        if enclosure.get("streamUrl"):
-                            return cast("str", enclosure["streamUrl"])
+                        stream_url = (
+                            enclosure.get("streamUrl")
+                            if isinstance(enclosure, dict)
+                            else None
+                        )
+                        if isinstance(stream_url, str) and stream_url:
+                            return stream_url
                 nodes.extend(node.values())
             elif isinstance(node, list):
                 nodes.extend(node)
         msg = "Audio URL not found in Apple Podcasts page."
-        raise ValueError(msg)
+        raise PodcastAudioNotFoundError(msg)
 
     @retry(
         stop=stop_after_attempt(3),

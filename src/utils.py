@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import ipaddress
 import itertools
 import logging
 import random
+import re
+import socket
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -27,6 +30,7 @@ logger = logging.getLogger(__name__)
 # `classify_url` kinds summarized from audio rather than parsed as a webpage.
 PODCAST_KINDS = frozenset({"castro", "overcast", "pocketcasts", "apple_podcasts"})
 MEDIA_KINDS = PODCAST_KINDS | {"youtube"}
+_UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 
 
 def proxy_rotation() -> Iterator[str]:
@@ -77,7 +81,7 @@ def classify_url(url: str) -> str | None:  # noqa: PLR0911
     if host == OVERCAST_HOST and parts.path.startswith("/+"):
         return "overcast"
     segments = parts.path.strip("/").split("/")
-    if host == POCKETCASTS_HOST and len(segments) == 5 and segments[0] == "podcast":  # noqa: PLR2004
+    if host == POCKETCASTS_HOST and _is_pocketcasts_episode_path(segments):
         return "pocketcasts"
     if (
         host == APPLE_PODCASTS_HOST
@@ -86,6 +90,52 @@ def classify_url(url: str) -> str | None:  # noqa: PLR0911
     ):
         return "apple_podcasts"
     return "web"
+
+
+def _is_pocketcasts_episode_path(segments: list[str]) -> bool:
+    # podcast/<slug>/<podcast uuid>/<slug>/<episode uuid>
+    return (
+        len(segments) == 5  # noqa: PLR2004
+        and segments[0] == "podcast"
+        and bool(_UUID_RE.fullmatch(segments[2]))
+        and bool(_UUID_RE.fullmatch(segments[4]))
+    )
+
+
+def pocketcasts_uuids(url: str) -> tuple[str, str]:
+    """Return the (podcast uuid, episode uuid) of a "pocketcasts" `classify_url` URL."""
+    segments = urlsplit(url).path.strip("/").split("/")
+    return segments[2], segments[4]
+
+
+def pocketcasts_episode(data: Any, episode_uuid: str) -> dict[str, Any]:  # noqa: ANN401
+    """Return the episode `episode_uuid` from a Pocket Casts episode list, or {}."""
+    podcast = data.get("podcast") if isinstance(data, dict) else None
+    episodes = podcast.get("episodes") if isinstance(podcast, dict) else None
+    for episode in episodes if isinstance(episodes, list) else []:
+        if isinstance(episode, dict) and episode.get("uuid") == episode_uuid:
+            return episode
+    return {}
+
+
+def is_public_url(url: str) -> bool:
+    """Return True only for http(s) whose host resolves only to global IPs.
+
+    Rejects localhost, private RFC1918 ranges, link-local (169.254.x.x / ::1),
+    and any other non-global address to block SSRF.
+    """
+    parts = urlsplit(url)
+    hostname = (parts.hostname or "").rstrip(".")
+    if parts.scheme not in ("http", "https") or not hostname:
+        return False
+    try:
+        results = socket.getaddrinfo(hostname, None)
+    except OSError, UnicodeError:
+        # UnicodeError: getaddrinfo rejects invalid/over-long IDNA labels.
+        return False
+    return bool(results) and all(
+        ipaddress.ip_address(addr[4][0]).is_global for addr in results
+    )
 
 
 def generate_temporary_name(ext: str = "") -> str:

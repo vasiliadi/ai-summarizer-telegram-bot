@@ -18,6 +18,7 @@ from parsing import (
     UrlResolver,
     WebParser,
 )
+from utils import is_public_url
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -251,13 +252,13 @@ def test_parse_resolves_url_before_extracting(mocker):
 
 
 # ---------------------------------------------------------------------------
-# UrlResolver._is_public tests
+# is_public_url tests
 # ---------------------------------------------------------------------------
 
 
 def test_is_public_returns_false_for_missing_hostname():
-    """_is_public returns False when the URL has no hostname."""
-    assert UrlResolver._is_public("https:///path") is False
+    """is_public_url returns False when the URL has no hostname."""
+    assert is_public_url("https:///path") is False
 
 
 @pytest.mark.parametrize(
@@ -265,75 +266,75 @@ def test_is_public_returns_false_for_missing_hostname():
     ["gopher://example.com:25/_HELO", "ftp://example.com/", "file:///etc/passwd"],
 )
 def test_is_public_rejects_non_http_schemes(mocker, url):
-    """_is_public returns False for any scheme other than http(s)."""
+    """is_public_url returns False for any scheme other than http(s)."""
     mocker.patch(
-        "parsing.socket.getaddrinfo",
+        "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("93.184.216.34", 0))],
     )
-    assert UrlResolver._is_public(url) is False
+    assert is_public_url(url) is False
 
 
 def test_is_public_returns_true_for_public_ip(mocker):
-    """_is_public returns True when the hostname resolves to a public IP."""
+    """is_public_url returns True when the hostname resolves to a public IP."""
     mocker.patch(
-        "parsing.socket.getaddrinfo",
+        "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("93.184.216.34", 0))],
     )
-    assert UrlResolver._is_public("https://example.com/article") is True
+    assert is_public_url("https://example.com/article") is True
 
 
 def test_is_public_returns_false_for_private_ip(mocker):
-    """_is_public returns False when the hostname resolves to a private IP."""
+    """is_public_url returns False when the hostname resolves to a private IP."""
     mocker.patch(
-        "parsing.socket.getaddrinfo",
+        "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("192.168.1.1", 0))],
     )
-    assert UrlResolver._is_public("https://internal.example.com/") is False
+    assert is_public_url("https://internal.example.com/") is False
 
 
 def test_is_public_returns_false_for_loopback(mocker):
-    """_is_public returns False for localhost."""
+    """is_public_url returns False for localhost."""
     mocker.patch(
-        "parsing.socket.getaddrinfo",
+        "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("127.0.0.1", 0))],
     )
-    assert UrlResolver._is_public("http://localhost/admin") is False
+    assert is_public_url("http://localhost/admin") is False
 
 
 def test_is_public_returns_false_for_link_local(mocker):
-    """_is_public returns False for cloud metadata endpoint."""
+    """is_public_url returns False for cloud metadata endpoint."""
     mocker.patch(
-        "parsing.socket.getaddrinfo",
+        "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("169.254.169.254", 0))],
     )
-    assert UrlResolver._is_public("http://169.254.169.254/latest/meta-data/") is False
+    assert is_public_url("http://169.254.169.254/latest/meta-data/") is False
 
 
 def test_is_public_returns_false_when_dns_fails(mocker):
-    """_is_public returns False when DNS resolution raises OSError."""
-    mocker.patch("parsing.socket.getaddrinfo", side_effect=OSError("NXDOMAIN"))
-    assert UrlResolver._is_public("https://nonexistent.invalid/") is False
+    """is_public_url returns False when DNS resolution raises OSError."""
+    mocker.patch("utils.socket.getaddrinfo", side_effect=OSError("NXDOMAIN"))
+    assert is_public_url("https://nonexistent.invalid/") is False
 
 
 def test_is_public_returns_false_on_invalid_idna_hostname(mocker):
-    """_is_public returns False when getaddrinfo raises UnicodeError (bad IDNA label)."""
+    """is_public_url returns False when getaddrinfo raises UnicodeError (bad IDNA label)."""
     mocker.patch(
-        "parsing.socket.getaddrinfo",
+        "utils.socket.getaddrinfo",
         side_effect=UnicodeError("label empty or too long"),
     )
-    assert UrlResolver._is_public("http://" + "a" * 64 + ".com/") is False
+    assert is_public_url("http://" + "a" * 64 + ".com/") is False
 
 
 def test_is_public_returns_false_when_any_addr_is_private(mocker):
-    """_is_public returns False if any resolved address is private (dual-stack)."""
+    """is_public_url returns False if any resolved address is private (dual-stack)."""
     mocker.patch(
-        "parsing.socket.getaddrinfo",
+        "utils.socket.getaddrinfo",
         return_value=[
             (None, None, None, None, ("93.184.216.34", 0)),
             (None, None, None, None, ("10.0.0.1", 0)),
         ],
     )
-    assert UrlResolver._is_public("https://example.com/") is False
+    assert is_public_url("https://example.com/") is False
 
 
 # ---------------------------------------------------------------------------
@@ -357,7 +358,7 @@ def _response(mocker, status_code=200, location=None):
 def test_resolve_follows_redirects_hop_by_hop(mocker):
     """Test resolve follows each hop itself, resolving relative locations."""
     resolver = UrlResolver()
-    mocker.patch.object(resolver, "_is_public", return_value=True)
+    mocker.patch("parsing.is_public_url", return_value=True)
     # proxy_rotation() reads config.PROXIES, which python-dotenv backfills from the
     # developer's real .env (conftest.py never sets PROXY) — patch it so the
     # test result does not depend on what happens to be in that file.
@@ -386,7 +387,7 @@ def test_resolve_follows_redirects_hop_by_hop(mocker):
 def test_resolve_returns_original_when_no_redirect(mocker):
     """Test resolve returns the input unchanged when there is no redirect."""
     resolver = UrlResolver()
-    mocker.patch.object(resolver, "_is_public", return_value=True)
+    mocker.patch("parsing.is_public_url", return_value=True)
     mocker.patch("utils.PROXIES", [])
     _patch_get(mocker, return_value=_response(mocker, 200))
 
@@ -398,7 +399,7 @@ def test_resolve_returns_original_when_no_redirect(mocker):
 def test_resolve_stops_at_a_redirect_without_location(mocker):
     """Test resolve treats a redirect status with no Location as the destination."""
     resolver = UrlResolver()
-    mocker.patch.object(resolver, "_is_public", return_value=True)
+    mocker.patch("parsing.is_public_url", return_value=True)
     mocker.patch("utils.PROXIES", [])
     _patch_get(mocker, return_value=_response(mocker, 302))
 
@@ -408,7 +409,7 @@ def test_resolve_stops_at_a_redirect_without_location(mocker):
 def test_resolve_gives_up_on_a_redirect_loop(mocker, caplog):
     """Test resolve returns the original URL once the request cap is reached."""
     resolver = UrlResolver()
-    mocker.patch.object(resolver, "_is_public", return_value=True)
+    mocker.patch("parsing.is_public_url", return_value=True)
     mocker.patch("utils.PROXIES", [])
     mock_get = _patch_get(
         mocker,
@@ -426,7 +427,7 @@ def test_resolve_gives_up_on_a_redirect_loop(mocker, caplog):
 def test_resolve_falls_back_to_original_on_error(mocker, caplog):
     """Test resolve returns the original URL when the request raises."""
     resolver = UrlResolver()
-    mocker.patch.object(resolver, "_is_public", return_value=True)
+    mocker.patch("parsing.is_public_url", return_value=True)
     mocker.patch("utils.PROXIES", [])
     _patch_get(mocker, side_effect=RuntimeError("boom"))
 
@@ -440,7 +441,7 @@ def test_resolve_falls_back_to_original_on_error(mocker, caplog):
 def test_resolve_passes_proxy_when_configured(mocker):
     """Test resolve forwards a configured proxy to requests.get."""
     resolver = UrlResolver()
-    mocker.patch.object(resolver, "_is_public", return_value=True)
+    mocker.patch("parsing.is_public_url", return_value=True)
     mocker.patch("utils.PROXIES", ["https://user:pass@proxy.com:1234"])
     mock_get = _patch_get(mocker, return_value=_response(mocker))
 
@@ -452,7 +453,7 @@ def test_resolve_passes_proxy_when_configured(mocker):
 def test_resolve_omits_proxy_when_none_configured(mocker):
     """Test resolve passes proxy=None when no proxy is set."""
     resolver = UrlResolver()
-    mocker.patch.object(resolver, "_is_public", return_value=True)
+    mocker.patch("parsing.is_public_url", return_value=True)
     mocker.patch("utils.PROXIES", [])
     mock_get = _patch_get(mocker, return_value=_response(mocker))
 
@@ -464,7 +465,7 @@ def test_resolve_omits_proxy_when_none_configured(mocker):
 def test_resolve_passes_its_timeout(mocker):
     """Test resolve bounds the request with a timeout."""
     resolver = UrlResolver()
-    mocker.patch.object(resolver, "_is_public", return_value=True)
+    mocker.patch("parsing.is_public_url", return_value=True)
     mocker.patch("utils.PROXIES", [])
     mock_get = _patch_get(mocker, return_value=_response(mocker))
 
@@ -476,9 +477,8 @@ def test_resolve_passes_its_timeout(mocker):
 def test_resolve_blocks_non_public_initial_url(mocker, caplog):
     """Test resolve returns the original URL without fetching for a private host."""
     resolver = UrlResolver()
-    mocker.patch.object(
-        resolver,
-        "_is_public",
+    mocker.patch(
+        "parsing.is_public_url",
         side_effect=lambda u: u != "http://192.168.1.1/",
     )
     mock_get = _patch_get(mocker)
@@ -495,7 +495,7 @@ def test_resolve_never_requests_a_private_redirect_hop(mocker, caplog):
     """Test a redirect to a private host is refused before that host is requested."""
     resolver = UrlResolver()
     metadata = "http://169.254.169.254/latest/meta-data/"
-    mocker.patch.object(resolver, "_is_public", side_effect=lambda u: u != metadata)
+    mocker.patch("parsing.is_public_url", side_effect=lambda u: u != metadata)
     mocker.patch("utils.PROXIES", [])
     mock_get = _patch_get(
         mocker,
@@ -513,7 +513,7 @@ def test_resolve_never_requests_a_private_redirect_hop(mocker, caplog):
 def test_resolve_keeps_the_last_good_hop_when_a_later_one_fails(mocker, caplog):
     """Test a failing hop returns the last target that passed the guard."""
     resolver = UrlResolver()
-    mocker.patch.object(resolver, "_is_public", return_value=True)
+    mocker.patch("parsing.is_public_url", return_value=True)
     mocker.patch("utils.PROXIES", [])
     _patch_get(
         mocker,
@@ -533,7 +533,7 @@ def test_resolve_keeps_the_last_good_hop_when_a_later_one_fails(mocker, caplog):
 def test_resolve_requotes_a_non_ascii_location(mocker):
     """Test a Location with raw non-ASCII characters and spaces is percent-encoded."""
     resolver = UrlResolver()
-    mocker.patch.object(resolver, "_is_public", return_value=True)
+    mocker.patch("parsing.is_public_url", return_value=True)
     mocker.patch("utils.PROXIES", [])
     mock_get = _patch_get(
         mocker,

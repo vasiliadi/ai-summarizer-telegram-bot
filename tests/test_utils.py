@@ -52,6 +52,8 @@ def test_classify_url_castro_non_episode_path_is_web():
         ),
         ("https://podcasts.apple.com/us/podcast/show/id256504435", "web"),
         ("http://overcast.fm/+AA8GVBlKoJo", "web"),
+        ("https://pocketcasts.com/podcast/x/../y/z", "web"),
+        ("https://pocketcasts.com/podcast/slug/not-a-uuid/slug/also-not", "web"),
     ],
 )
 def test_classify_url_podcast_services(url, kind):

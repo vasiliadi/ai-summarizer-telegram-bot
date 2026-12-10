@@ -129,11 +129,11 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `container.py` | `Container` + `build_container()` — the composition root; wires every collaborator to `config`'s clients. `Container` carries only the five roots `BotApp` holds (`bot`, `quota_manager`, `tracer`, `user_repo`, `handlers`); the rest of the graph is reached through `handlers`. |
 | `database.py` | `UserRepository` — users table access (SQLAlchemy + Postgres). |
 | `models.py` | `UsersOrm` — the single `users` table (id, approval, per-user settings, `daily_limit`). |
-| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `TranscriptionError`. |
+| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `PodcastAudioNotFoundError` (a `ValueError`), `TranscriptionError`. |
 | `config.py` | All third-party clients (by design — see Cross-cutting patterns) + the `MODEL_SPECS` registry, labels, defaults, limits, constants. Side-effectful import (Sentry, logging, env). |
 | `prompts.py` | `PROMPTS` (strategy templates) + `SYSTEM_INSTRUCTION` + `prompt_version` (short hash over both, for trace metadata). |
 | `domain.py` | `PrefixedText` + `format_prefixed_summary` — source-provenance prefixing. `SummarySettings` — the per-request settings every `Summarizer` entry point takes. |
-| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
+| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `is_public_url` (the SSRF check), the Pocket Casts URL and episode-list helpers, `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
 | `scripts/cron.py` | Modal serverless cron — clears the bot's per-user daily request-limit counters (`RPD`) in Valkey at midnight UTC, resetting every user's daily budget. |
 | `scripts/db.py` | Standalone bootstrap script — creates the `users` table via its own `Base`/engine (separate from `src/models.py`); runs `create_all` at import. |
 | `scripts/cloud_session_start.sh` | Claude Code SessionStart hook — in cloud sessions only, runs `uv sync --frozen` and installs pre-commit hooks; see *Cloud Sessions* in `uv-guide.md`. |
@@ -244,7 +244,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 - **Retries.** Network/model calls use `tenacity` `@retry`; persistent failure
   surfaces as `RetryError`, which `handle_message` maps to a user-facing
   "try again later" message. Other mapped errors: `LimitExceededError`,
-  `WebParseError`. All exceptions are sent to Sentry via `capture_exception`.
+  `WebParseError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL,
+  as on Castro since its sale). All exceptions are sent to Sentry via `capture_exception`.
 - **A streamed download's timeout is not a total.** With `stream=True`, curl_cffi's `(connect, read)`
   tuple sets a connect limit plus a stall limit (no bytes for connect + read seconds), never a cap on
   the whole transfer. So `Downloader` retries `Timeout` like a connection error: it means a stuck
@@ -359,9 +360,11 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   coupling for a page of a few kilobytes.
 - **Podcast pages give the audio URL.** Observed 2026-12-10, all fetched without cookies or
   JavaScript. `classify_url` routes only episode links; a show page stays "web".
-  - **Overcast** (`overcast.fm/+<id>`): the page's `<audio><source src>`, as on Castro. The
-    `src` can end in `#t=0`; libcurl never sends a fragment, so it is left on.
-  - **Pocket Casts** (`pocketcasts.com/podcast/<slug>/<podcast uuid>/<slug>/<episode uuid>`):
+  - **Overcast** (`overcast.fm/+<id>`): the page's `<audio><source src>`, as on Castro (the
+    selector is scoped to `<audio>`, so a `<picture><source>` cannot shadow it). The `src` can
+    end in `#t=0`; libcurl never sends a fragment, so it is left on.
+  - **Pocket Casts** (`pocketcasts.com/podcast/<slug>/<podcast uuid>/<slug>/<episode uuid>`,
+    both ids checked as UUIDs; share links such as `pca.st/…` stay "web"):
     `podcast-api.pocketcasts.com/podcast/full/<podcast uuid>` redirects to a gzipped JSON
     file listing **every** episode of the podcast (3,410 on the one checked), each with its
     `uuid` and audio `url`. The API is unofficial; it was chosen over the episode page's
@@ -370,17 +373,31 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     the endpoint the web player reads (about 2 MB for 3,410 episodes, as it also carries show
     notes). An episode's `transcripts` lists the publisher's files from the feed's
     `<podcast:transcript>` (97 of 557 Sales Gravy episodes, all `text/vtt`, on public S3).
-    `PocketCastsTranscriber` picks one by type in the web player's order (VTT, SRT, JSON, HTML)
-    and passes the file through as is, timestamps included, as `CastroTranscriber` does. The
+    `PocketCastsTranscriber` keeps the entries in the first-listed entry's `language` (the
+    feed puts the original first, translations after), picks one by type in the web player's
+    order (VTT, SRT, JSON, HTML), and passes the file through as is, timestamps included, as
+    `CastroTranscriber` does. It decodes with `errors="replace"`: a file in another encoding
+    keeps most of its text instead of falling back to paid transcription. The
     separate `pocket_casts_transcripts` entry and the episode's `has_generated_transcript` flag
     are Pocket Casts' own generated transcripts: Plus-only, and their
     `shownotes.pocketcasts.com/generated_transcripts/…` URL answers 403 without a login, so they
     are ignored. Any failure is a `FetchTranscriptError`, which falls back to the audio download.
+    That fallback fetches `podcast/full` (about 1.4 MB) after `show_notes/full`, although the
+    latter also carries the audio `url`. Sharing the first response between
+    `PocketCastsTranscriber` and `Downloader` was not worth the coupling, as for Castro; an
+    in-process cache of the list is **rejected**: a long-running bot would miss new episodes.
   - **Apple Podcasts** (`podcasts.apple.com/<cc>/podcast/<slug>/id<show>?i=<episode>`): the
     page embeds `<script id="serialized-server-data">` JSON; the node whose `adamId` equals
     `i` carries `mediaEnclosures[].streamUrl`. The official iTunes Lookup API
     (`entity=podcastEpisode`) is **rejected**: it returns at most the 200 newest episodes,
     so an older episode is not found.
+  - **Publisher URLs are SSRF-checked.** The transcript and audio URLs come from the
+    publisher's feed, not from the service. `PocketCastsTranscriber` fetches the transcript
+    hop by hop with `allow_redirects=False`, checking each hop with `is_public_url`, like
+    `UrlResolver`, because its text reaches the model and the summary reaches the user.
+    `download_podcast` checks only the first audio URL and lets curl follow its redirects:
+    audio hosts chain through tracking redirects, and a non-audio body fails in ffmpeg rather
+    than reaching the model as text.
 - **Redirects are resolved before parsing, behind an SSRF guard.** `UrlResolver.resolve` sends
   streamed, browser-impersonated GETs on one session through one proxy (bodies never read) and
   hands the parsers the final URL. It follows the chain itself (`allow_redirects=False`),

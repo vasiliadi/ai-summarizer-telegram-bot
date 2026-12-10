@@ -1139,13 +1139,21 @@ def _show_notes(transcripts, uuid=PC_EPISODE):
     return json.dumps({"podcast": {"episodes": episodes}}).encode()
 
 
+def _pc_response(mocker, body=b"", status=200, location=None):
+    """Return a mocked response with `body`, `status` and an optional Location."""
+    response = mocker.MagicMock()
+    response.content = body
+    response.status_code = status
+    response.headers = {"location": location} if location else {}
+    return response
+
+
 def _mock_pocketcasts(mocker, *bodies):
     """Patch the fetches to answer with `bodies` in order, returning the get mock."""
-    responses = []
-    for body in bodies:
-        response = mocker.MagicMock()
-        response.content = body
-        responses.append(response)
+    mocker.patch("transcription.is_public_url", return_value=True)
+    responses = [
+        b if not isinstance(b, bytes) else _pc_response(mocker, b) for b in bodies
+    ]
     return mocker.patch("transcription.curl_requests.get", side_effect=responses)
 
 
@@ -1214,6 +1222,95 @@ def test_pocketcasts_transcript_bad_json_raises_fetch_error(mocker):
     _mock_pocketcasts(mocker, b"<html>not json</html>")
 
     with pytest.raises(FetchTranscriptError, match="Failed to fetch"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+
+def test_pocketcasts_transcript_prefers_the_first_listed_language(mocker):
+    """Test a translation in a preferred format does not beat the original language."""
+    notes = _show_notes(
+        [
+            {"url": "https://t/en.srt", "type": "application/srt", "language": "en"},
+            {"url": "https://t/es.vtt", "type": "text/vtt", "language": "es"},
+            {"url": "https://t/en.vtt", "type": "text/vtt", "language": "en"},
+        ],
+    )
+    get = _mock_pocketcasts(mocker, notes, b"WEBVTT")
+
+    PocketCastsTranscriber().get_transcript(PC_URL)
+
+    assert get.call_args_list[1].args[0] == "https://t/en.vtt"
+
+
+def test_pocketcasts_transcript_non_utf8_is_decoded_leniently(mocker):
+    """Test a transcript in another encoding is kept, not dropped for the audio path."""
+    _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "https://t/ep.srt"}]),
+        "Привет".encode("cp1251"),
+    )
+
+    result = PocketCastsTranscriber().get_transcript(PC_URL)
+
+    assert result.text.strip()
+
+
+def test_pocketcasts_transcript_refuses_non_public_url(mocker):
+    """Test a feed pointing at an internal address is never requested."""
+    get = _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "http://169.254.169.254/latest/meta-data/"}]),
+    )
+    mocker.patch(
+        "transcription.is_public_url",
+        side_effect=lambda u: "169.254" not in u,
+    )
+
+    with pytest.raises(FetchTranscriptError, match="not a public address"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+    assert get.call_count == 1
+
+
+def test_pocketcasts_transcript_follows_public_redirects(mocker):
+    """Test a redirect to a public host is followed, each hop with redirects off."""
+    get = _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "https://t/ep.vtt"}]),
+        _pc_response(mocker, status=302, location="/final.vtt"),
+        _pc_response(mocker, b"WEBVTT"),
+    )
+
+    result = PocketCastsTranscriber().get_transcript(PC_URL)
+
+    assert result.text == "WEBVTT"
+    assert get.call_args_list[2].args[0] == "https://t/final.vtt"
+    assert get.call_args_list[2].kwargs["allow_redirects"] is False
+
+
+def test_pocketcasts_transcript_refuses_redirect_to_private_host(mocker):
+    """Test a redirect hop to an internal address is refused before it is requested."""
+    get = _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "https://t/ep.vtt"}]),
+        _pc_response(mocker, status=302, location="http://10.0.0.1/secret"),
+    )
+    mocker.patch(
+        "transcription.is_public_url",
+        side_effect=lambda u: "10.0.0.1" not in u,
+    )
+
+    with pytest.raises(FetchTranscriptError, match="not a public address"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+    assert get.call_count == 2
+
+
+def test_pocketcasts_transcript_too_many_redirects(mocker):
+    """Test an endless redirect loop gives up with a FetchTranscriptError."""
+    loop = [_pc_response(mocker, status=301, location="/again") for _ in range(10)]
+    _mock_pocketcasts(mocker, _show_notes([{"url": "https://t/ep.vtt"}]), *loop)
+
+    with pytest.raises(FetchTranscriptError, match="Too many redirects"):
         PocketCastsTranscriber().get_transcript(PC_URL)
 
 

@@ -26,7 +26,7 @@ from config import (
     THINKING_LEVEL_LABELS_REVERSE,
 )
 from container import build_container
-from exceptions import LimitExceededError, WebParseError
+from exceptions import LimitExceededError, PodcastAudioNotFoundError, WebParseError
 from utils import clean_up
 
 if TYPE_CHECKING:
@@ -309,6 +309,13 @@ class BotApp:
             self._bot.reply_to(
                 message,
                 "Check provided URL, looks like the page is not available.",
+            )
+        except PodcastAudioNotFoundError as e:
+            capture_exception(e)
+            self._bot.reply_to(
+                message,
+                "Could not find the episode's audio. Check the link; the episode "
+                "may be unavailable.",
             )
         except RetryError as e:
             capture_exception(e)

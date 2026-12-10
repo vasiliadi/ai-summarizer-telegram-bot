@@ -14,5 +14,9 @@ class FetchTranscriptError(Exception):
     """Exception raised when transcript retrieval fails via all backends."""
 
 
+class PodcastAudioNotFoundError(ValueError):
+    """Exception raised when a podcast page or feed gives no usable audio URL."""
+
+
 class TranscriptionError(Exception):
     """Exception raised when a transcription fails or returns invalid output."""

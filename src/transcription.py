@@ -7,7 +7,7 @@ import time
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests as curl_requests
@@ -42,7 +42,13 @@ from exceptions import (
     TranscriptDownloadError,
     TranscriptionError,
 )
-from utils import clean_up, generate_temporary_name
+from utils import (
+    clean_up,
+    generate_temporary_name,
+    is_public_url,
+    pocketcasts_episode,
+    pocketcasts_uuids,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -509,6 +515,8 @@ class PocketCastsTranscriber:
 
     prefix = "🎙️"
     _TIMEOUT: ClassVar[int] = 30
+    _MAX_REQUESTS: ClassVar[int] = 10
+    _REDIRECT_CODES: ClassVar[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
     _TYPE_PREFERENCE: ClassVar[tuple[str, ...]] = (
         "text/vtt",
         "application/srt",
@@ -525,29 +533,30 @@ class PocketCastsTranscriber:
 
         """
         # See architecture.md → *Podcast pages give the audio URL*.
-        segments = urlsplit(url).path.strip("/").split("/")
-        podcast_uuid, episode_uuid = segments[2], segments[4]
+        podcast_uuid, episode_uuid = pocketcasts_uuids(url)
         try:
             notes = json.loads(
                 self._fetch(
                     f"https://podcast-api.pocketcasts.com/mobile/show_notes/full/{podcast_uuid}",
                 ),
             )
-            episode = next(
-                (
-                    ep
-                    for ep in notes["podcast"]["episodes"]
-                    if ep.get("uuid") == episode_uuid
-                ),
-                {},
-            )
-            transcripts = [t for t in episode.get("transcripts") or [] if t.get("url")]
+            episode = pocketcasts_episode(notes, episode_uuid)
+            transcripts = [
+                t
+                for t in episode.get("transcripts") or []
+                if isinstance(t, dict) and isinstance(t.get("url"), str) and t["url"]
+            ]
             if not transcripts:
                 msg = "Pocket Casts episode has no transcript"
                 raise FetchTranscriptError(msg)
-            transcript = min(transcripts, key=self._type_rank)
-            text = self._fetch(transcript["url"]).decode()
-        except (RequestException, ValueError, KeyError) as e:
+            # The feed lists the original language first; others are translations.
+            language = transcripts[0].get("language")
+            transcript = min(
+                (t for t in transcripts if t.get("language") == language),
+                key=self._type_rank,
+            )
+            text = self._fetch_public(transcript["url"]).decode(errors="replace")
+        except (RequestException, ValueError) as e:
             msg = "Failed to fetch the Pocket Casts transcript"
             raise FetchTranscriptError(msg) from e
         if not text.strip():
@@ -561,6 +570,33 @@ class PocketCastsTranscriber:
         if mime in cls._TYPE_PREFERENCE:
             return cls._TYPE_PREFERENCE.index(mime)
         return len(cls._TYPE_PREFERENCE)
+
+    @classmethod
+    def _fetch_public(cls, url: str) -> bytes:
+        """GET a publisher-supplied URL, refusing any non-public redirect hop."""
+        # See architecture.md → *Podcast pages give the audio URL*.
+        for _ in range(cls._MAX_REQUESTS):
+            if not is_public_url(url):
+                msg = f"Transcript URL is not a public address: {url}"
+                raise FetchTranscriptError(msg)
+            response = curl_requests.get(
+                requote_uri(url),
+                impersonate="chrome",
+                verify=True,
+                timeout=cls._TIMEOUT,
+                allow_redirects=False,
+            )
+            try:
+                location = response.headers.get("location")
+                if response.status_code in cls._REDIRECT_CODES and location:
+                    url = urljoin(url, location)
+                    continue
+                response.raise_for_status()
+                return response.content
+            finally:
+                response.close()
+        msg = "Too many redirects for the Pocket Casts transcript"
+        raise FetchTranscriptError(msg)
 
     @classmethod
     def _fetch(cls, url: str) -> bytes:

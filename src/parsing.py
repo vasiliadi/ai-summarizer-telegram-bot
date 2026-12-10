@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import ipaddress
 import logging
-import socket
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, ClassVar, cast
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 from curl_cffi import requests
 from curl_cffi.requests.utils import requote_uri
@@ -27,7 +25,7 @@ from config import (
 )
 from domain import PrefixedText
 from exceptions import WebParseError
-from utils import proxy_rotation
+from utils import is_public_url, proxy_rotation
 
 if TYPE_CHECKING:
     from exa_py import Exa
@@ -219,10 +217,10 @@ class UrlResolver:
         """Return the final URL after following redirects; the original on failure.
 
         Follows the chain one hop at a time and checks each target with
-        `_is_public` before requesting it. See architecture.md → *Redirects are
+        `is_public_url` before requesting it. See architecture.md → *Redirects are
         resolved before parsing, behind an SSRF guard*.
         """
-        if not self._is_public(url):
+        if not is_public_url(url):
             logger.warning("Blocked non-public URL: %s", url)
             return url
         proxy = next(proxy_rotation()) or None
@@ -233,7 +231,7 @@ class UrlResolver:
                     target = self._redirect_target(session, resolved, proxy)
                     if target is None:
                         break
-                    if not self._is_public(target):
+                    if not is_public_url(target):
                         logger.warning(
                             "Blocked redirect to non-public host: %s -> %s",
                             url,
@@ -273,26 +271,6 @@ class UrlResolver:
         finally:
             response.close()
         return requote_uri(urljoin(url, location)) if location else None
-
-    @staticmethod
-    def _is_public(url: str) -> bool:
-        """Return True only for http(s) whose host resolves only to global IPs.
-
-        Rejects localhost, private RFC1918 ranges, link-local (169.254.x.x / ::1),
-        and any other non-global address to block SSRF.
-        """
-        parts = urlsplit(url)
-        hostname = (parts.hostname or "").rstrip(".")
-        if parts.scheme not in ("http", "https") or not hostname:
-            return False
-        try:
-            results = socket.getaddrinfo(hostname, None)
-        except OSError, UnicodeError:
-            # UnicodeError: getaddrinfo rejects invalid/over-long IDNA labels.
-            return False
-        return bool(results) and all(
-            ipaddress.ip_address(addr[4][0]).is_global for addr in results
-        )
 
 
 class WebParser:

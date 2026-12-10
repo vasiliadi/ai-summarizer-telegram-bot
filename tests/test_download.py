@@ -7,7 +7,14 @@ from tenacity import RetryError
 from yt_dlp.utils import DownloadError
 
 from download import Downloader
+from exceptions import PodcastAudioNotFoundError
 from utils import proxy_rotation
+
+
+@pytest.fixture(autouse=True)
+def public_urls(mocker):
+    """Treat every audio URL as public, so no test resolves DNS."""
+    return mocker.patch("download.is_public_url", return_value=True)
 
 
 def _audio_only_info():
@@ -289,7 +296,9 @@ def test_download_podcast_happy_path(mocker, downloader):
     """Test downloading a Castro podcast successfully."""
     # Mock requests.get for the page content
     mock_page_resp = mocker.MagicMock()
-    mock_page_resp.content = b'<html><source src="https://audio.link/file.mp3"></html>'
+    mock_page_resp.content = (
+        b'<audio><source src="https://audio.link/file.mp3"></audio>'
+    )
 
     # Mock requests.get for the audio download
     mock_audio_resp = mocker.MagicMock()
@@ -335,7 +344,7 @@ def test_download_podcast_missing_source_tag(mocker, downloader):
 def test_download_podcast_missing_audio_url(mocker, downloader):
     """Test download_podcast raises ValueError when source tag has no src."""
     mock_page_resp = mocker.MagicMock()
-    mock_page_resp.content = b"<html><source></html>"
+    mock_page_resp.content = b"<audio><source></audio>"
     mocker.patch("download.requests.get", return_value=mock_page_resp)
     mocker.patch("download.requote_uri", side_effect=lambda x: x)
 
@@ -353,7 +362,7 @@ def test_download_podcast_non_string_audio_url(mocker, downloader):
     mock_source = mocker.MagicMock()
     mock_source.get.return_value = ["a.mp3", "b.mp3"]
     mock_soup = mocker.MagicMock()
-    mock_soup.source = mock_source
+    mock_soup.select_one.return_value = mock_source
     mocker.patch("download.BeautifulSoup", return_value=mock_soup)
 
     with pytest.raises(TypeError, match=r"Audio URL is not a string\."):
@@ -363,7 +372,9 @@ def test_download_podcast_non_string_audio_url(mocker, downloader):
 def test_download_podcast_http_error(mocker, downloader):
     """Test download_podcast logs status code and re-raises HTTPError."""
     mock_page_resp = mocker.MagicMock()
-    mock_page_resp.content = b'<html><source src="https://audio.link/file.mp3"></html>'
+    mock_page_resp.content = (
+        b'<audio><source src="https://audio.link/file.mp3"></audio>'
+    )
 
     mock_audio_resp = mocker.MagicMock()
     mock_audio_resp.status_code = 500
@@ -399,7 +410,9 @@ def test_download_podcast_retries_on_timeout(mocker, downloader):
     """Test download_podcast retries an audio-stream timeout, then raises RetryError."""
     mocker.patch("time.sleep")  # suppress tenacity wait between retries
     mock_page_resp = mocker.MagicMock()
-    mock_page_resp.content = b'<html><source src="https://audio.link/file.mp3"></html>'
+    mock_page_resp.content = (
+        b'<audio><source src="https://audio.link/file.mp3"></audio>'
+    )
     timeout = Timeout("curl: (28) Connection timed out")
     mock_get = mocker.patch(
         "download.requests.get",
@@ -546,6 +559,72 @@ def test_download_podcast_apple_episode_without_stream_url(mocker, downloader):
 
     with pytest.raises(ValueError, match=r"Audio URL not found in Apple Podcasts"):
         downloader.download_podcast(APPLE_URL, "apple_podcasts")
+
+
+def test_download_podcast_refuses_non_public_audio_url(
+    mocker,
+    downloader,
+    public_urls,
+):
+    """Test download_podcast never streams an audio URL on a non-public address."""
+    public_urls.return_value = False
+    page = _page(mocker, b'<audio><source src="http://169.254.169.254/x"></audio>')
+    mocker.patch("download.requests.get", return_value=page)
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+    mock_stream = mocker.patch.object(Downloader, "_stream_to_file")
+
+    with pytest.raises(PodcastAudioNotFoundError, match="not a public address"):
+        downloader.download_podcast("https://overcast.fm/+AA8GVBlKoJo", "overcast")
+
+    mock_stream.assert_not_called()
+
+
+def test_download_podcast_overcast_skips_non_audio_source(mocker, downloader):
+    """Test a <picture> <source> before the player does not hide the audio's."""
+    page = _page(
+        mocker,
+        b'<picture><source srcset="art.webp"></picture>'
+        b'<audio><source src="https://audio.link/ep.mp3"></audio>',
+    )
+    mocker.patch("download.requests.get", return_value=page)
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+    mock_stream = mocker.patch.object(Downloader, "_stream_to_file")
+
+    result = downloader.download_podcast("https://overcast.fm/+AA8GVBlKoJo", "overcast")
+
+    mock_stream.assert_called_once_with("https://audio.link/ep.mp3", result)
+
+
+@pytest.mark.parametrize(
+    "feed",
+    [{"error": "not found"}, [], {"podcast": {"episodes": "x"}}],
+    ids=["error object", "list", "episodes not a list"],
+)
+def test_download_podcast_pocketcasts_unexpected_json(mocker, downloader, feed):
+    """Test an unexpected episode-list shape is the documented error, not KeyError."""
+    mocker.patch(
+        "download.requests.get",
+        return_value=_page(mocker, json.dumps(feed).encode()),
+    )
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+
+    with pytest.raises(PodcastAudioNotFoundError, match="Episode not found"):
+        downloader.download_podcast(POCKETCASTS_URL, "pocketcasts")
+
+
+def test_download_podcast_apple_skips_non_dict_enclosure(mocker, downloader):
+    """Test a malformed enclosure is skipped rather than raising AttributeError."""
+    data = {
+        "adamId": "1000805934894",
+        "mediaEnclosures": ["bad", {"streamUrl": "https://audio.link/ep.mp3"}],
+    }
+    mocker.patch("download.requests.get", return_value=_page(mocker, _apple_page(data)))
+    mocker.patch("download.requote_uri", side_effect=lambda x: x)
+    mock_stream = mocker.patch.object(Downloader, "_stream_to_file")
+
+    result = downloader.download_podcast(APPLE_URL, "apple_podcasts")
+
+    mock_stream.assert_called_once_with("https://audio.link/ep.mp3", result)
 
 
 def test_download_tg_retries_on_timeout(mocker, downloader):
