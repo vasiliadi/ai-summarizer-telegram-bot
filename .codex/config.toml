@@ -5,6 +5,9 @@ model_context_window = 828000
 # Codex compacts at 90% of the window
 model_auto_compact_token_limit = 700000
 
+model_reasoning_effort = "high"
+review_model = "gpt-6.2-sol"
+
 # Mirrors the PreToolUse hook in .claude/settings.json: block edits to tracked repo
 # files while the checkout is on main. Gitignored files stay exempt.
 #
