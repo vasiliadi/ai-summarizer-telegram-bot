@@ -1,7 +1,7 @@
 [project]
 name = "ai-summarizer-telegram-bot"
 version = "3.0.2"
-description = "Bot to summarize video from youtube.com and podcasts from castro.fm"
+description = "Bot to summarize video from youtube.com and podcasts from Castro, Overcast, Pocket Casts and Apple Podcasts"
 readme = "README.md"
 license = "Unlicense"
 license-files = ["LICENSE"]

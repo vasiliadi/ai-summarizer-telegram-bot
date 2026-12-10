@@ -12,7 +12,7 @@
 
 ## About
 
-A bot designed to summarize webpages, YouTube videos and Castro.fm podcasts (via transcripts or audio), and various Telegram content, including voice messages, videos, and files (PDF, RTF, CSV, etc.). Each user picks a summarizing model, served through OpenRouter, a prompt strategy, a thinking level, and the language of the summary.
+A bot designed to summarize webpages, YouTube videos, podcast episodes from Castro, Overcast, Pocket Casts and Apple Podcasts (via transcripts or audio), and various Telegram content, including voice messages, videos, and files (PDF, RTF, CSV, etc.). Each user picks a summarizing model, served through OpenRouter, a prompt strategy, a thinking level, and the language of the summary.
 
 ## Usage
 
@@ -93,7 +93,7 @@ PROXY="https://user:password@proxy.com:1234,https://user:password@proxy.com:1235
 
 Don't forget to enable `RLS` if you use [Supabase x Postgres](https://supabase.com/database).
 
-After completing these steps, you are ready to send the bot links (webpages, YouTube, Castro), voice messages, audio, video, and documents, and receive a summary.
+After completing these steps, you are ready to send the bot links (webpages, YouTube, Castro, Overcast, Pocket Casts, Apple Podcasts), voice messages, audio, video, and documents, and receive a summary.
 
 ## List of commands for BotFather
 
@@ -298,7 +298,7 @@ bot needs. What reaches the model depends on the content:
   to the model you chose, and deleted afterwards. A model registered as unable to read files
   is replaced by the default model for that one message. Your saved model is not changed, and
   `/myinfo` keeps reporting it.
-- **Webpages and YouTube or Castro transcripts** are text already, so they always go to the
+- **Webpages and YouTube, Castro or Pocket Casts transcripts** are text already, so they always go to the
   model you chose.
 
 ### Prompt data and training

@@ -15,8 +15,8 @@ gotcha, so readers do not search for it in the source.
 
 ## What it is
 
-A private Telegram bot that summarizes content — webpages, YouTube/Castro
-links, audio, voice, video, video notes, and documents — with an LLM, and
+A private Telegram bot that summarizes content — webpages, YouTube and podcast
+links (Castro, Overcast, Pocket Casts, Apple Podcasts), audio, voice, video, video notes, and documents — with an LLM, and
 replies with the summary in the user's chosen language. Synchronous,
 polling-based (`bot.infinity_polling`); no webhooks, no async framework.
 
@@ -122,18 +122,18 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `handlers.py` | `MessageHandlers` — per-content-type handlers. Media validation, builds `SummarySettings` from the user record, picks the summarize path. |
 | `summary.py` | `Summarizer` — the core summarization orchestrator. Owns the input-type branching and media download/cleanup lifecycle, assembles the message content, and calls the injected `LLMClient.run`. |
 | `llm.py` | `LLMClient` — the one place a model is called. `run` turns the instructions, the user's thinking level and the content parts into a single chat-completions request on the injected `openai` client; `build_file_part` references an uploaded document by id. A text run goes through `chat.completions.create`, a run carrying a file through the client's generic `post` (see Tracing below). It never consults `MODEL_SPECS`, so the eval harness runs unregistered ids on it as is. |
-| `transcription.py` | `AudioTranscriber` (MAI-Transcribe-2.5 on OpenRouter) + `YouTubeTranscriber` (orchestrator over `ApiBackend` primary → `YtDlpBackend` fallback, mirroring `parsing.py`'s `ParserBackend`; an empty or whitespace-only transcript counts as a backend failure, so it falls through too) + `CastroTranscriber` (scrapes the transcript off a Castro episode page). |
-| `download.py` | `Downloader` — YouTube audio (yt-dlp→mp3), Castro (scrape→mp3, the fallback for an episode without a transcript), Telegram file fetch. |
+| `transcription.py` | `AudioTranscriber` (MAI-Transcribe-2.5 on OpenRouter) + `YouTubeTranscriber` (orchestrator over `ApiBackend` primary → `YtDlpBackend` fallback, mirroring `parsing.py`'s `ParserBackend`; an empty or whitespace-only transcript counts as a backend failure, so it falls through too) + `CastroTranscriber` (scrapes the transcript off a Castro episode page) + `PocketCastsTranscriber` (fetches the publisher's transcript file Pocket Casts lists for an episode). |
+| `download.py` | `Downloader` — YouTube audio (yt-dlp→mp3), podcast audio (`download_podcast`: finds the episode's audio URL per service, then streams it; for Castro the fallback for an episode without a transcript), Telegram file fetch. |
 | `parsing.py` | `WebParser` — webpage text extraction: `UrlResolver` follows redirects first, then Exa primary → Tavily fallback; each backend's output is block-page checked by JEV (`BlockedPageDetector`). |
 | `services.py` | `Messenger` (Telegram send with retry + 4096-unit chunking), `QuotaManager` (rate limits), `OpenRouterFiles` (document upload/delete on OpenRouter's Files API), `Tracer` (names, tags and adds settings metadata to the Langfuse trace for a message, if one is opened). |
 | `container.py` | `Container` + `build_container()` — the composition root; wires every collaborator to `config`'s clients. `Container` carries only the five roots `BotApp` holds (`bot`, `quota_manager`, `tracer`, `user_repo`, `handlers`); the rest of the graph is reached through `handlers`. |
 | `database.py` | `UserRepository` — users table access (SQLAlchemy + Postgres). |
 | `models.py` | `UsersOrm` — the single `users` table (id, approval, per-user settings, `daily_limit`). |
-| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `TranscriptionError`. |
+| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `PodcastAudioNotFoundError` (a `ValueError`), `TranscriptionError`. |
 | `config.py` | All third-party clients (by design — see Cross-cutting patterns) + the `MODEL_SPECS` registry, labels, defaults, limits, constants. Side-effectful import (Sentry, logging, env). |
 | `prompts.py` | `PROMPTS` (strategy templates) + `SYSTEM_INSTRUCTION` + `prompt_version` (short hash over both, for trace metadata). |
 | `domain.py` | `PrefixedText` + `format_prefixed_summary` — source-provenance prefixing. `SummarySettings` — the per-request settings every `Summarizer` entry point takes. |
-| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
+| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `is_public_url` (the SSRF check), the Pocket Casts URL and episode-list helpers, `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
 | `scripts/cron.py` | Modal serverless cron — clears the bot's per-user daily request-limit counters (`RPD`) in Valkey at midnight UTC, resetting every user's daily budget. |
 | `scripts/db.py` | Standalone bootstrap script — creates the `users` table via its own `Base`/engine (separate from `src/models.py`); runs `create_all` at import. |
 | `scripts/cloud_session_start.sh` | Claude Code SessionStart hook — in cloud sessions only, runs `uv sync --frozen` and installs pre-commit hooks; see *Cloud Sessions* in `uv-guide.md`. |
@@ -149,7 +149,7 @@ Telegram update
   handlers.py:                                                 ▼
     audio / voice / video / video_note ► summarize(File)
     document ────────────────────► summarize_with_document(File, mime)
-    text (treated as URL) ── classify_url ──┬─ "youtube" / "castro" ► summarize(url)
+    text (treated as URL) ── classify_url ──┬─ MEDIA_KINDS ► summarize(url)
                                             └─ "web"  ► WebParser.parse → summarize_text
                                                         (UrlResolver → Exa → Tavily)
 ```
@@ -166,8 +166,13 @@ skips the download and reaches `compress_audio` with the URL string as its file 
   success summarize the transcript. On failure → `Downloader.download_yt`
   audio, then the file path below.
 - **Castro URL** → try transcript (`CastroTranscriber.get_transcript`); on
-  success summarize the transcript. On failure → `Downloader.download_castro`
+  success summarize the transcript. On failure → `Downloader.download_podcast`
   audio, then the file path below.
+- **Pocket Casts URL** → try transcript (`PocketCastsTranscriber.get_transcript`); on
+  success summarize the transcript. On failure → `Downloader.download_podcast` audio, then
+  the file path below.
+- **Overcast or Apple Podcasts URL** → `Downloader.download_podcast` audio, then the file
+  path below. No transcript is tried: neither service was found to serve one.
 `summarize` runs the non-consuming quota pre-check before any of these, so an exhausted user
 triggers no transcript fetch or download.
 
@@ -179,7 +184,8 @@ triggers no transcript fetch or download.
   `AudioTranscriber.transcribe` (OpenRouter) → `summarize_text` with the user's model.
 
 Spoken content therefore has one route — a transcript — and one fallback: the source's
-own transcript first (YouTube, Castro), MAI-Transcribe-2.5 when there is none. Every other
+own transcript first (YouTube, Castro, Pocket Casts), MAI-Transcribe-2.5 when there is none
+or the service gives none (Overcast, Apple Podcasts). Every other
 audio and video message is transcribed, so its cost and latency apply to it.
 
 ### Modality routing
@@ -211,8 +217,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 |--------|--------|
 | 📺 | YouTube transcript via `youtube_transcript_api` (primary) |
 | 📹 | YouTube transcript via yt-dlp (fallback) |
-| 🎙️ | Castro's own transcript, scraped from the episode page |
-| 📝 | Audio transcription via MAI-Transcribe-2.5 on OpenRouter — audio, voice, video, video notes, and Castro or YouTube without a transcript |
+| 🎙️ | The podcast's own transcript: scraped from a Castro episode page, or the file Pocket Casts lists for the episode |
+| 📝 | Audio transcription via MAI-Transcribe-2.5 on OpenRouter — audio, voice, video, video notes, Overcast and Apple Podcasts, and Castro, Pocket Casts or YouTube without a transcript |
 | 🌐 | Webpage via Exa |
 | 🕸️ | Webpage via Tavily (fallback) |
 
@@ -238,7 +244,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 - **Retries.** Network/model calls use `tenacity` `@retry`; persistent failure
   surfaces as `RetryError`, which `handle_message` maps to a user-facing
   "try again later" message. Other mapped errors: `LimitExceededError`,
-  `WebParseError`. All exceptions are sent to Sentry via `capture_exception`.
+  `WebParseError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL,
+  as on Castro since its sale). All exceptions are sent to Sentry via `capture_exception`.
 - **A streamed download's timeout is not a total.** With `stream=True`, curl_cffi's `(connect, read)`
   tuple sets a connect limit plus a stall limit (no bytes for connect + read seconds), never a cap on
   the whole transfer. So `Downloader` retries `Timeout` like a connection error: it means a stuck
@@ -351,6 +358,53 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   download instead of an error. The fallback fetches the page a second time, for its
   `<source>`: sharing one fetch between `CastroTranscriber` and `Downloader` was not worth the
   coupling for a page of a few kilobytes.
+- **Podcast pages give the audio URL.** Observed 2026-12-10, all fetched without cookies or
+  JavaScript. `classify_url` routes only episode links; a show page stays "web".
+  - **Overcast** (`overcast.fm/+<id>`): the page's `<audio><source src>`, as on Castro (the
+    selector is scoped to `<audio>`, so a `<picture><source>` cannot shadow it). The `src` can
+    end in `#t=0`; libcurl never sends a fragment, so it is left on.
+  - **Pocket Casts** (`pocketcasts.com/podcast/<slug>/<podcast uuid>/<slug>/<episode uuid>`,
+    both ids checked as UUIDs; share links such as `pca.st/…` stay "web"):
+    `podcast-api.pocketcasts.com/podcast/full/<podcast uuid>` redirects to a gzipped JSON
+    file listing **every** episode of the podcast, each with its
+    `uuid` and audio `url`. The API is unofficial; it was chosen over the episode page's
+    `<a download>` link because JSON outlives a markup change.
+    The transcript comes from `podcast-api.pocketcasts.com/mobile/show_notes/full/<podcast uuid>`,
+    the endpoint the web player reads (larger than `podcast/full`, as it also carries show
+    notes). An episode's `transcripts` lists the publisher's files from the feed's
+    `<podcast:transcript>`, linked without a login.
+    `PocketCastsTranscriber` keeps the entries in the first-listed entry's `language` (the
+    feed puts the original first, translations after), picks one by type in the web player's
+    order (VTT, SRT, JSON, HTML), and passes the file through as is, timestamps included, as
+    `CastroTranscriber` does. It decodes by BOM (UTF-16), then the `Content-Type` charset,
+    then UTF-8, never lossily: a file that does not decode, like one over 5 MB
+    (`_MAX_BYTES`, read streamed), falls back to the audio download. Decoding with
+    `errors="replace"` is **rejected**: an undeclared CP1251 file came out as replacement
+    characters that still passed the empty-text check, so the model got no text and no
+    audio fallback ran. The
+    separate `pocket_casts_transcripts` entry and the episode's `has_generated_transcript` flag
+    are Pocket Casts' own generated transcripts: Plus-only, and their
+    `shownotes.pocketcasts.com/generated_transcripts/…` URL answers 403 without a login, so they
+    are ignored. Any failure is a `FetchTranscriptError`, which falls back to the audio download.
+    That fallback fetches `podcast/full` after `show_notes/full`, although the
+    latter also carries the audio `url`. Sharing the first response between
+    `PocketCastsTranscriber` and `Downloader` was not worth the coupling, as for Castro; an
+    in-process cache of the list is **rejected**: a long-running bot would miss new episodes.
+  - **Apple Podcasts** (`podcasts.apple.com/<cc>/podcast/<slug>/id<show>?i=<episode>`): the
+    page embeds `<script id="serialized-server-data">` JSON; the node whose `adamId` equals
+    `i` carries `mediaEnclosures[].streamUrl`. The official iTunes Lookup API
+    (`entity=podcastEpisode`) is **rejected**: it returns at most the 200 newest episodes,
+    so an older episode is not found.
+  - **Publisher URLs are SSRF-checked.** The transcript and audio URLs come from the
+    publisher's feed, not from the service. `PocketCastsTranscriber._fetch_public` and
+    `Downloader._stream_to_file(public_only=True)` follow redirects themselves
+    (`allow_redirects=False`, at most `_MAX_REQUESTS` requests), checking every hop with
+    `is_public_url` before requesting it, like `UrlResolver`. A 3xx that cannot be followed
+    (no `Location`, or not a redirect code) is an error, never kept as the file: curl's
+    `raise_for_status` accepts 3xx. Audio hosts chain through
+    tracking redirects, so checking only the first URL is not enough: the request to a
+    private hop would already have been sent. Pocket Casts UUIDs are lowercased before the
+    episode lookup, as the API lists them in lowercase.
 - **Redirects are resolved before parsing, behind an SSRF guard.** `UrlResolver.resolve` sends
   streamed, browser-impersonated GETs on one session through one proxy (bodies never read) and
   hands the parsers the final URL. It follows the chain itself (`allow_redirects=False`),

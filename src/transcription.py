@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import codecs
+import json
 import logging
 import re
 import time
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests as curl_requests
@@ -41,7 +43,13 @@ from exceptions import (
     TranscriptDownloadError,
     TranscriptionError,
 )
-from utils import clean_up, generate_temporary_name
+from utils import (
+    clean_up,
+    generate_temporary_name,
+    is_public_url,
+    pocketcasts_episode,
+    pocketcasts_uuids,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -501,3 +509,139 @@ class CastroTranscriber:
             msg = "Castro episode page has no transcript"
             raise FetchTranscriptError(msg)
         return PrefixedText(text=text, prefix=self.prefix)
+
+
+class PocketCastsTranscriber:
+    """Reads the publisher's transcript Pocket Casts lists for an episode."""
+
+    prefix = "🎙️"
+    _TIMEOUT: ClassVar[int] = 30
+    _MAX_REQUESTS: ClassVar[int] = 10
+    _MAX_BYTES: ClassVar[int] = 5 * 1024 * 1024
+    _REDIRECT_CODES: ClassVar[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
+    _CHARSET_RE: ClassVar[re.Pattern[str]] = re.compile(
+        r"charset=\"?([\w.:-]+)",
+        re.IGNORECASE,
+    )
+    _TYPE_PREFERENCE: ClassVar[tuple[str, ...]] = (
+        "text/vtt",
+        "application/srt",
+        "application/x-subrip",
+        "application/json",
+        "text/html",
+    )
+
+    def get_transcript(self, url: str) -> PrefixedText:
+        """Fetch the transcript file the podcast's feed links for this episode, as is.
+
+        Raises:
+            FetchTranscriptError: If the episode has no transcript or a fetch fails.
+
+        """
+        # See architecture.md → *Podcast pages give the audio URL*.
+        podcast_uuid, episode_uuid = pocketcasts_uuids(url)
+        try:
+            notes = json.loads(
+                self._fetch(
+                    f"https://podcast-api.pocketcasts.com/mobile/show_notes/full/{podcast_uuid}",
+                ),
+            )
+            listed = pocketcasts_episode(notes, episode_uuid).get("transcripts")
+            transcripts = [
+                t
+                for t in (listed if isinstance(listed, list) else [])
+                if isinstance(t, dict) and isinstance(t.get("url"), str) and t["url"]
+            ]
+            if not transcripts:
+                msg = "Pocket Casts episode has no transcript"
+                raise FetchTranscriptError(msg)
+            # The feed lists the original language first; others are translations.
+            language = transcripts[0].get("language")
+            transcript = min(
+                (t for t in transcripts if t.get("language") == language),
+                key=self._type_rank,
+            )
+            text = self._fetch_public(transcript["url"])
+        except (RequestException, ValueError, LookupError) as e:
+            msg = "Failed to fetch the Pocket Casts transcript"
+            raise FetchTranscriptError(msg) from e
+        if not text.strip():
+            msg = "Pocket Casts episode has no transcript"
+            raise FetchTranscriptError(msg)
+        return PrefixedText(text=text, prefix=self.prefix)
+
+    @classmethod
+    def _type_rank(cls, transcript: dict[str, str]) -> int:
+        mime = transcript.get("type", "")
+        if mime in cls._TYPE_PREFERENCE:
+            return cls._TYPE_PREFERENCE.index(mime)
+        return len(cls._TYPE_PREFERENCE)
+
+    @classmethod
+    def _fetch_public(cls, url: str) -> str:
+        """GET a publisher-supplied text file, refusing non-public hops and big bodies.
+
+        Raises:
+            FetchTranscriptError: On a non-public hop, too many redirects, or a body
+                over `_MAX_BYTES`.
+            UnicodeDecodeError: If the body is not in its declared charset or UTF-8.
+            LookupError: If the declared charset is unknown.
+
+        """
+        # See architecture.md → *Podcast pages give the audio URL*.
+        for _ in range(cls._MAX_REQUESTS):
+            if not is_public_url(url):
+                msg = f"Transcript URL is not a public address: {url}"
+                raise FetchTranscriptError(msg)
+            response = curl_requests.get(
+                requote_uri(url),
+                impersonate="chrome",
+                verify=True,
+                timeout=cls._TIMEOUT,
+                allow_redirects=False,
+                stream=True,
+            )
+            try:
+                if 300 <= response.status_code < 400:  # noqa: PLR2004
+                    location = response.headers.get("location")
+                    if response.status_code not in cls._REDIRECT_CODES or not location:
+                        msg = "Pocket Casts transcript redirects nowhere"
+                        raise FetchTranscriptError(msg)
+                    url = urljoin(url, location)
+                    continue
+                response.raise_for_status()
+                body = bytearray()
+                for chunk in response.iter_content(chunk_size=8192):
+                    body += chunk
+                    if len(body) > cls._MAX_BYTES:
+                        msg = "Pocket Casts transcript is too large"
+                        raise FetchTranscriptError(msg)
+                charset = cls._CHARSET_RE.search(
+                    response.headers.get("content-type") or "",
+                )
+                return cls._decode(bytes(body), charset[1] if charset else None)
+            finally:
+                response.close()
+        msg = "Too many redirects for the Pocket Casts transcript"
+        raise FetchTranscriptError(msg)
+
+    @staticmethod
+    def _decode(body: bytes, charset: str | None) -> str:
+        """Decode by BOM, then the declared charset, then UTF-8; never lossily."""
+        if body.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            return body.decode("utf-16")
+        return body.decode(charset or "utf-8-sig")
+
+    @classmethod
+    def _fetch(cls, url: str) -> bytes:
+        response = curl_requests.get(
+            requote_uri(url),
+            impersonate="chrome",
+            verify=True,
+            timeout=cls._TIMEOUT,
+        )
+        try:
+            response.raise_for_status()
+            return response.content
+        finally:
+            response.close()

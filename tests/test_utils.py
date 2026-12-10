@@ -1,8 +1,17 @@
 import itertools
 import logging
 
+import pytest
+
 import utils
-from utils import classify_url, clean_up, compress_audio, generate_temporary_name
+from utils import (
+    classify_url,
+    clean_up,
+    compress_audio,
+    generate_temporary_name,
+    pocketcasts_episode,
+    pocketcasts_uuids,
+)
 
 
 def test_classify_url_uppercase_youtube_host():
@@ -26,6 +35,44 @@ def test_classify_url_strips_www_prefix():
 def test_classify_url_castro_non_episode_path_is_web():
     """Test classify_url only treats Castro /episode/ paths as media."""
     assert classify_url("https://castro.fm/about") == "web"
+
+
+@pytest.mark.parametrize(
+    ("url", "kind"),
+    [
+        ("https://overcast.fm/+AA8GVBlKoJo", "overcast"),
+        ("https://overcast.fm/itunes256504435", "web"),
+        (
+            (
+                "https://pocketcasts.com/podcast/show/40e2b0c0-3818-0134-eba6-0d50f522381b"
+                "/episode/fbbc5ded-e5bc-4577-a5da-31d408e2ff66"
+            ),
+            "pocketcasts",
+        ),
+        (
+            "https://pocketcasts.com/podcast/show/40e2b0c0-3818-0134-eba6-0d50f522381b",
+            "web",
+        ),
+        (
+            "https://podcasts.apple.com/us/podcast/show/id256504435?i=1000805934894",
+            "apple_podcasts",
+        ),
+        ("https://podcasts.apple.com/us/podcast/show/id256504435", "web"),
+        ("http://overcast.fm/+AA8GVBlKoJo", "web"),
+        ("https://pocketcasts.com/podcast/x/../y/z", "web"),
+        (
+            (
+                "https://pocketcasts.com/podcast/s/40E2B0C0-3818-0134-EBA6-0D50F522381B"
+                "/e/FBBC5DED-E5BC-4577-A5DA-31D408E2FF66"
+            ),
+            "pocketcasts",
+        ),
+        ("https://pocketcasts.com/podcast/slug/not-a-uuid/slug/also-not", "web"),
+    ],
+)
+def test_classify_url_podcast_services(url, kind):
+    """Test classify_url treats only https episode links as podcast media."""
+    assert classify_url(url) == kind
 
 
 def test_classify_url_malformed_no_host():
@@ -178,3 +225,21 @@ def test_clean_up_all_downloads(tmp_path, monkeypatch, mocker):
     clean_up(all_downloads=True)
 
     assert sorted(p.name for p in tmp_path.iterdir()) == ["dir", "protected.py"]
+
+
+def test_is_public_url_rejects_unparseable_authority():
+    """Test a bracket-malformed URL is reported as not public instead of raising."""
+    assert utils.is_public_url("https://[") is False
+
+
+def test_pocketcasts_uuids_are_lowercased():
+    """Test uppercase UUIDs in a link match the lowercase ids Pocket Casts lists."""
+    url = (
+        "https://pocketcasts.com/podcast/s/40E2B0C0-3818-0134-EBA6-0D50F522381B"
+        "/e/FBBC5DED-E5BC-4577-A5DA-31D408E2FF66"
+    )
+    podcast_uuid, episode_uuid = pocketcasts_uuids(url)
+    feed = {"podcast": {"episodes": [{"uuid": "FbBc5ded-e5bc-4577-a5da-31d408e2ff66"}]}}
+
+    assert podcast_uuid == "40e2b0c0-3818-0134-eba6-0d50f522381b"
+    assert pocketcasts_episode(feed, episode_uuid) == feed["podcast"]["episodes"][0]

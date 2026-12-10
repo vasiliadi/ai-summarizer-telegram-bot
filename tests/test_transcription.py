@@ -1,3 +1,4 @@
+import json
 import textwrap
 
 import httpx2
@@ -26,6 +27,7 @@ from transcription import (
     ApiBackend,
     AudioTranscriber,
     CastroTranscriber,
+    PocketCastsTranscriber,
     YouTubeTranscriber,
     YtDlpBackend,
 )
@@ -1123,6 +1125,279 @@ def test_castro_transcript_connection_error_raises_fetch_error(mocker):
 
     with pytest.raises(FetchTranscriptError, match="Failed to fetch"):
         CastroTranscriber().get_transcript(CASTRO_URL)
+
+
+PC_PODCAST = "40e2b0c0-3818-0134-eba6-0d50f522381b"
+PC_EPISODE = "fbbc5ded-e5bc-4577-a5da-31d408e2ff66"
+PC_URL = f"https://pocketcasts.com/podcast/show/{PC_PODCAST}/episode/{PC_EPISODE}"
+
+
+def _show_notes(transcripts, uuid=PC_EPISODE):
+    """Return a show-notes response body listing one episode with `transcripts`."""
+    episodes = [{"uuid": "other", "transcripts": [{"url": "https://t/other.vtt"}]}]
+    episodes.append({"uuid": uuid, "transcripts": transcripts})
+    return json.dumps({"podcast": {"episodes": episodes}}).encode()
+
+
+def _pc_response(mocker, body=b"", status=200, location=None, content_type=None):
+    """Return a mocked response with `body`, `status` and optional headers."""
+    response = mocker.MagicMock()
+    response.content = body
+    response.iter_content.return_value = [body]
+    response.status_code = status
+    response.headers = {}
+    if location:
+        response.headers["location"] = location
+    if content_type:
+        response.headers["content-type"] = content_type
+    return response
+
+
+def _mock_pocketcasts(mocker, *bodies):
+    """Patch the fetches to answer with `bodies` in order, returning the get mock."""
+    mocker.patch("transcription.is_public_url", return_value=True)
+    responses = [
+        b if not isinstance(b, bytes) else _pc_response(mocker, b) for b in bodies
+    ]
+    return mocker.patch("transcription.curl_requests.get", side_effect=responses)
+
+
+def test_pocketcasts_transcript_prefers_vtt_and_passes_it_through(mocker):
+    """Test the episode's VTT is chosen over other types and returned as is."""
+    notes = _show_notes(
+        [
+            {"url": "https://t/ep.html", "type": "text/html"},
+            {"url": "https://t/ep.vtt", "type": "text/vtt"},
+            {"url": "https://t/ep.txt", "type": "text/plain"},
+        ],
+    )
+    get = _mock_pocketcasts(mocker, notes, b"WEBVTT\n\n00:01.000 --> 00:02.000\nHi")
+
+    result = PocketCastsTranscriber().get_transcript(PC_URL)
+
+    assert result == PrefixedText(
+        text="WEBVTT\n\n00:01.000 --> 00:02.000\nHi",
+        prefix="🎙️",
+    )
+    assert get.call_args_list[0].args[0] == (
+        f"https://podcast-api.pocketcasts.com/mobile/show_notes/full/{PC_PODCAST}"
+    )
+    assert get.call_args_list[1].args[0] == "https://t/ep.vtt"
+
+
+def test_pocketcasts_transcript_unknown_type_ranks_last(mocker):
+    """Test a transcript of an unranked type is still used when it is the only one."""
+    get = _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "https://t/ep.txt", "type": "text/plain"}]),
+        b"plain text",
+    )
+
+    assert PocketCastsTranscriber().get_transcript(PC_URL).text == "plain text"
+    assert get.call_args_list[1].args[0] == "https://t/ep.txt"
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        _show_notes([]),
+        _show_notes([{"type": "text/vtt"}]),
+        _show_notes([{"url": "https://t/ep.vtt"}], uuid="missing"),
+    ],
+    ids=["no transcripts", "transcript without url", "episode not listed"],
+)
+def test_pocketcasts_transcript_missing_raises_fetch_error(mocker, notes):
+    """Test an episode with no usable transcript raises, so the caller downloads audio."""
+    _mock_pocketcasts(mocker, notes)
+
+    with pytest.raises(FetchTranscriptError, match="has no transcript"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+
+def test_pocketcasts_transcript_empty_file_raises_fetch_error(mocker):
+    """Test a blank transcript file counts as no transcript."""
+    _mock_pocketcasts(mocker, _show_notes([{"url": "https://t/ep.vtt"}]), b"  \n")
+
+    with pytest.raises(FetchTranscriptError, match="has no transcript"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+
+def test_pocketcasts_transcript_bad_json_raises_fetch_error(mocker):
+    """Test an unparseable show-notes body is wrapped as a FetchTranscriptError."""
+    _mock_pocketcasts(mocker, b"<html>not json</html>")
+
+    with pytest.raises(FetchTranscriptError, match="Failed to fetch"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+
+def test_pocketcasts_transcript_prefers_the_first_listed_language(mocker):
+    """Test a translation in a preferred format does not beat the original language."""
+    notes = _show_notes(
+        [
+            {"url": "https://t/en.srt", "type": "application/srt", "language": "en"},
+            {"url": "https://t/es.vtt", "type": "text/vtt", "language": "es"},
+            {"url": "https://t/en.vtt", "type": "text/vtt", "language": "en"},
+        ],
+    )
+    get = _mock_pocketcasts(mocker, notes, b"WEBVTT")
+
+    PocketCastsTranscriber().get_transcript(PC_URL)
+
+    assert get.call_args_list[1].args[0] == "https://t/en.vtt"
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["text/plain; charset=windows-1251", 'text/plain; charset="windows-1251"'],
+    ids=["unquoted", "quoted"],
+)
+def test_pocketcasts_transcript_honours_declared_charset(mocker, content_type):
+    """Test a transcript in a declared non-UTF-8 charset is decoded, not mangled."""
+    _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "https://t/ep.srt"}]),
+        _pc_response(mocker, "Привет".encode("cp1251"), content_type=content_type),
+    )
+
+    assert PocketCastsTranscriber().get_transcript(PC_URL).text == "Привет"
+
+
+def test_pocketcasts_transcript_utf16_bom_is_decoded(mocker):
+    """Test a UTF-16 transcript is recognised by its byte-order mark."""
+    _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "https://t/ep.vtt"}]),
+        "WEBVTT Привет".encode("utf-16"),
+    )
+
+    assert PocketCastsTranscriber().get_transcript(PC_URL).text == "WEBVTT Привет"
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [None, "text/vtt; charset=no-such-codec"],
+    ids=["undeclared non-UTF-8", "unknown charset"],
+)
+def test_pocketcasts_transcript_undecodable_falls_back(mocker, content_type):
+    """Test a transcript that cannot be decoded raises, so the audio path runs."""
+    _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "https://t/ep.srt"}]),
+        _pc_response(mocker, "Привет".encode("cp1251"), content_type=content_type),
+    )
+
+    with pytest.raises(FetchTranscriptError, match="Failed to fetch"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+
+def test_pocketcasts_transcript_too_large_falls_back(mocker):
+    """Test a body over the cap stops being read and raises for the audio path."""
+    response = _pc_response(mocker)
+    response.iter_content.return_value = iter([b"x" * (4 * 1024 * 1024)] * 3)
+    _mock_pocketcasts(mocker, _show_notes([{"url": "https://t/big.vtt"}]), response)
+
+    with pytest.raises(FetchTranscriptError, match="too large"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+    response.close.assert_called_once()
+
+
+def test_pocketcasts_transcript_non_list_metadata_counts_as_none(mocker):
+    """Test a malformed transcripts value is treated as no transcript, not TypeError."""
+    _mock_pocketcasts(mocker, _show_notes(5))
+
+    with pytest.raises(FetchTranscriptError, match="has no transcript"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+
+def test_pocketcasts_transcript_refuses_non_public_url(mocker):
+    """Test a feed pointing at an internal address is never requested."""
+    get = _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "http://169.254.169.254/latest/meta-data/"}]),
+    )
+    mocker.patch(
+        "transcription.is_public_url",
+        side_effect=lambda u: "169.254" not in u,
+    )
+
+    with pytest.raises(FetchTranscriptError, match="not a public address"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+    assert get.call_count == 1
+
+
+def test_pocketcasts_transcript_follows_public_redirects(mocker):
+    """Test a redirect to a public host is followed, each hop with redirects off."""
+    get = _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "https://t/ep.vtt"}]),
+        _pc_response(mocker, status=302, location="/final.vtt"),
+        _pc_response(mocker, b"WEBVTT"),
+    )
+
+    result = PocketCastsTranscriber().get_transcript(PC_URL)
+
+    assert result.text == "WEBVTT"
+    assert get.call_args_list[2].args[0] == "https://t/final.vtt"
+    assert get.call_args_list[2].kwargs["allow_redirects"] is False
+
+
+def test_pocketcasts_transcript_refuses_redirect_to_private_host(mocker):
+    """Test a redirect hop to an internal address is refused before it is requested."""
+    get = _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "https://t/ep.vtt"}]),
+        _pc_response(mocker, status=302, location="http://10.0.0.1/secret"),
+    )
+    mocker.patch(
+        "transcription.is_public_url",
+        side_effect=lambda u: "10.0.0.1" not in u,
+    )
+
+    with pytest.raises(FetchTranscriptError, match="not a public address"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+    assert get.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("status", "location"),
+    [(302, None), (300, "/choice")],
+    ids=["redirect without location", "non-redirect 3xx"],
+)
+def test_pocketcasts_transcript_dead_end_3xx_falls_back(mocker, status, location):
+    """Test a 3xx that cannot be followed is never summarized as the transcript."""
+    _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "https://t/ep.vtt"}]),
+        _pc_response(mocker, b"Moved", status=status, location=location),
+    )
+
+    with pytest.raises(FetchTranscriptError, match="redirects nowhere"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+
+def test_pocketcasts_transcript_too_many_redirects(mocker):
+    """Test an endless redirect loop gives up with a FetchTranscriptError."""
+    loop = [_pc_response(mocker, status=301, location="/again") for _ in range(10)]
+    _mock_pocketcasts(mocker, _show_notes([{"url": "https://t/ep.vtt"}]), *loop)
+
+    with pytest.raises(FetchTranscriptError, match="Too many redirects"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+
+def test_pocketcasts_transcript_http_error_raises_fetch_error(mocker):
+    """Test an HTTP error is wrapped and the response is still closed."""
+    response = mocker.MagicMock()
+    response.status_code = 403
+    response.raise_for_status.side_effect = CurlHTTPError("403")
+    mocker.patch("transcription.curl_requests.get", return_value=response)
+
+    with pytest.raises(FetchTranscriptError, match="Failed to fetch"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+    response.close.assert_called_once()
 
 
 def test_ytdlp_fetch_switches_proxy_on_retry(mocker):
