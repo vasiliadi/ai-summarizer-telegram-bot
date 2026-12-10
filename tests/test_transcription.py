@@ -1246,16 +1246,17 @@ def test_pocketcasts_transcript_prefers_the_first_listed_language(mocker):
     assert get.call_args_list[1].args[0] == "https://t/en.vtt"
 
 
-def test_pocketcasts_transcript_honours_declared_charset(mocker):
+@pytest.mark.parametrize(
+    "content_type",
+    ["text/plain; charset=windows-1251", 'text/plain; charset="windows-1251"'],
+    ids=["unquoted", "quoted"],
+)
+def test_pocketcasts_transcript_honours_declared_charset(mocker, content_type):
     """Test a transcript in a declared non-UTF-8 charset is decoded, not mangled."""
     _mock_pocketcasts(
         mocker,
         _show_notes([{"url": "https://t/ep.srt"}]),
-        _pc_response(
-            mocker,
-            "Привет".encode("cp1251"),
-            content_type="text/plain; charset=windows-1251",
-        ),
+        _pc_response(mocker, "Привет".encode("cp1251"), content_type=content_type),
     )
 
     assert PocketCastsTranscriber().get_transcript(PC_URL).text == "Привет"
@@ -1360,6 +1361,23 @@ def test_pocketcasts_transcript_refuses_redirect_to_private_host(mocker):
     assert get.call_count == 2
 
 
+@pytest.mark.parametrize(
+    ("status", "location"),
+    [(302, None), (300, "/choice")],
+    ids=["redirect without location", "non-redirect 3xx"],
+)
+def test_pocketcasts_transcript_dead_end_3xx_falls_back(mocker, status, location):
+    """Test a 3xx that cannot be followed is never summarized as the transcript."""
+    _mock_pocketcasts(
+        mocker,
+        _show_notes([{"url": "https://t/ep.vtt"}]),
+        _pc_response(mocker, b"Moved", status=status, location=location),
+    )
+
+    with pytest.raises(FetchTranscriptError, match="redirects nowhere"):
+        PocketCastsTranscriber().get_transcript(PC_URL)
+
+
 def test_pocketcasts_transcript_too_many_redirects(mocker):
     """Test an endless redirect loop gives up with a FetchTranscriptError."""
     loop = [_pc_response(mocker, status=301, location="/again") for _ in range(10)]
@@ -1372,6 +1390,7 @@ def test_pocketcasts_transcript_too_many_redirects(mocker):
 def test_pocketcasts_transcript_http_error_raises_fetch_error(mocker):
     """Test an HTTP error is wrapped and the response is still closed."""
     response = mocker.MagicMock()
+    response.status_code = 403
     response.raise_for_status.side_effect = CurlHTTPError("403")
     mocker.patch("transcription.curl_requests.get", return_value=response)
 

@@ -650,6 +650,28 @@ def test_stream_to_file_public_only_too_many_redirects(mocker, downloader):
         downloader._stream_to_file("https://a.link/ep.mp3", "d", public_only=True)
 
 
+@pytest.mark.parametrize(
+    ("status", "location"),
+    [(302, None), (300, "/choice")],
+    ids=["redirect without location", "non-redirect 3xx"],
+)
+def test_stream_to_file_public_only_rejects_dead_end_3xx(
+    mocker,
+    downloader,
+    status,
+    location,
+):
+    """Test a 3xx that cannot be followed is an error, not a saved redirect body."""
+    response = _audio_response(mocker, status=status, location=location)
+    mocker.patch("download.requests.get", return_value=response)
+    mock_open = mocker.patch("pathlib.Path.open", mocker.mock_open())
+
+    with pytest.raises(PodcastAudioNotFoundError, match="redirects nowhere"):
+        downloader._stream_to_file("https://a.link/ep.mp3", "d", public_only=True)
+
+    mock_open.assert_not_called()
+
+
 def test_download_podcast_apple_skips_non_list_enclosures(mocker, downloader):
     """Test a malformed mediaEnclosures value is skipped, not a TypeError."""
     data = {

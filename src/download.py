@@ -109,8 +109,11 @@ class Downloader:
                 allow_redirects=not public_only,
             )
             try:
-                location = r.headers.get("location")
-                if public_only and r.status_code in cls._REDIRECT_CODES and location:
+                if public_only and 300 <= r.status_code < 400:  # noqa: PLR2004
+                    location = r.headers.get("location")
+                    if r.status_code not in cls._REDIRECT_CODES or not location:
+                        msg = "Audio URL redirects nowhere."
+                        raise PodcastAudioNotFoundError(msg)
                     url = requote_uri(urljoin(url, location))
                     continue
                 try:

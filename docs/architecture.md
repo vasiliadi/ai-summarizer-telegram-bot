@@ -366,13 +366,13 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   - **Pocket Casts** (`pocketcasts.com/podcast/<slug>/<podcast uuid>/<slug>/<episode uuid>`,
     both ids checked as UUIDs; share links such as `pca.st/…` stay "web"):
     `podcast-api.pocketcasts.com/podcast/full/<podcast uuid>` redirects to a gzipped JSON
-    file listing **every** episode of the podcast (3,410 on the one checked), each with its
+    file listing **every** episode of the podcast, each with its
     `uuid` and audio `url`. The API is unofficial; it was chosen over the episode page's
     `<a download>` link because JSON outlives a markup change.
     The transcript comes from `podcast-api.pocketcasts.com/mobile/show_notes/full/<podcast uuid>`,
-    the endpoint the web player reads (about 2 MB for 3,410 episodes, as it also carries show
+    the endpoint the web player reads (larger than `podcast/full`, as it also carries show
     notes). An episode's `transcripts` lists the publisher's files from the feed's
-    `<podcast:transcript>` (97 of 557 Sales Gravy episodes, all `text/vtt`, on public S3).
+    `<podcast:transcript>`, linked without a login.
     `PocketCastsTranscriber` keeps the entries in the first-listed entry's `language` (the
     feed puts the original first, translations after), picks one by type in the web player's
     order (VTT, SRT, JSON, HTML), and passes the file through as is, timestamps included, as
@@ -386,7 +386,7 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     are Pocket Casts' own generated transcripts: Plus-only, and their
     `shownotes.pocketcasts.com/generated_transcripts/…` URL answers 403 without a login, so they
     are ignored. Any failure is a `FetchTranscriptError`, which falls back to the audio download.
-    That fallback fetches `podcast/full` (about 1.4 MB) after `show_notes/full`, although the
+    That fallback fetches `podcast/full` after `show_notes/full`, although the
     latter also carries the audio `url`. Sharing the first response between
     `PocketCastsTranscriber` and `Downloader` was not worth the coupling, as for Castro; an
     in-process cache of the list is **rejected**: a long-running bot would miss new episodes.
@@ -399,7 +399,9 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     publisher's feed, not from the service. `PocketCastsTranscriber._fetch_public` and
     `Downloader._stream_to_file(public_only=True)` follow redirects themselves
     (`allow_redirects=False`, at most `_MAX_REQUESTS` requests), checking every hop with
-    `is_public_url` before requesting it, like `UrlResolver`. Audio hosts chain through
+    `is_public_url` before requesting it, like `UrlResolver`. A 3xx that cannot be followed
+    (no `Location`, or not a redirect code) is an error, never kept as the file: curl's
+    `raise_for_status` accepts 3xx. Audio hosts chain through
     tracking redirects, so checking only the first URL is not enough: the request to a
     private hop would already have been sent. Pocket Casts UUIDs are lowercased before the
     episode lookup, as the API lists them in lowercase.

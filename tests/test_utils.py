@@ -227,6 +227,11 @@ def test_clean_up_all_downloads(tmp_path, monkeypatch, mocker):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["dir", "protected.py"]
 
 
+def test_is_public_url_rejects_unparseable_authority():
+    """Test a bracket-malformed URL is reported as not public instead of raising."""
+    assert utils.is_public_url("https://[") is False
+
+
 def test_pocketcasts_uuids_are_lowercased():
     """Test uppercase UUIDs in a link match the lowercase ids Pocket Casts lists."""
     url = (

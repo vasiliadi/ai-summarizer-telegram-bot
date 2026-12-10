@@ -520,7 +520,7 @@ class PocketCastsTranscriber:
     _MAX_BYTES: ClassVar[int] = 5 * 1024 * 1024
     _REDIRECT_CODES: ClassVar[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
     _CHARSET_RE: ClassVar[re.Pattern[str]] = re.compile(
-        r"charset=([\w.:-]+)",
+        r"charset=\"?([\w.:-]+)",
         re.IGNORECASE,
     )
     _TYPE_PREFERENCE: ClassVar[tuple[str, ...]] = (
@@ -602,8 +602,11 @@ class PocketCastsTranscriber:
                 stream=True,
             )
             try:
-                location = response.headers.get("location")
-                if response.status_code in cls._REDIRECT_CODES and location:
+                if 300 <= response.status_code < 400:  # noqa: PLR2004
+                    location = response.headers.get("location")
+                    if response.status_code not in cls._REDIRECT_CODES or not location:
+                        msg = "Pocket Casts transcript redirects nowhere"
+                        raise FetchTranscriptError(msg)
                     url = urljoin(url, location)
                     continue
                 response.raise_for_status()

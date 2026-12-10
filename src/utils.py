@@ -127,8 +127,12 @@ def is_public_url(url: str) -> bool:
     Rejects localhost, private RFC1918 ranges, link-local (169.254.x.x / ::1),
     and any other non-global address to block SSRF.
     """
-    parts = urlsplit(url)
-    hostname = (parts.hostname or "").rstrip(".")
+    try:
+        parts = urlsplit(url)
+        hostname = (parts.hostname or "").rstrip(".")
+    except ValueError:
+        # urlsplit rejects bracket-malformed authorities ("https://[").
+        return False
     if parts.scheme not in ("http", "https") or not hostname:
         return False
     try:
