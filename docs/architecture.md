@@ -216,8 +216,7 @@ A UTF-8 or UTF-16 `.srt` document never reaches the Files API. `utils.is_srt_doc
 file name or `application/x-subrip`, because Telegram passes the sender's MIME guess, and
 `handle_document` hands it on as `SRT_MIME_TYPE` whatever that guess was. `srt_to_text` drops
 cue numbers, timings and styling tags, keeps one cue per line, and the text goes to
-`summarize_text` with the user's own model (no failover), prefixed 🎙️. Stripping the timings
-cut the Overcast export checked by a fifth. A cue line is not merged with the next, although
+`summarize_text` with the user's own model (no failover), prefixed 🎙️. A cue line is not merged with the next, although
 Overcast splits sentences across cues: the model reads it fine. Decoding follows the Pocket
 Casts rule (BOM, then UTF-8, never lossily). A file that does not decode — typically a CP1251
 Russian or Ukrainian subtitle — is uploaded whole as `text/plain` and takes the document path
@@ -231,8 +230,7 @@ numbers and timings. Only tag-shaped markup is stripped, so `x < 5` survives, an
 never spans another opener, which keeps a long run of unclosed tags linear. A file with no cue text, or with more than
 `SRT_MAX_CHARS` (500,000 characters, about ten hours of speech, ASSUMED to fit the registered
 models' context), raises `SubtitleError`, whose message `handle_message` sends as the reply. It is logged at
-WARNING and **not** passed to `capture_exception`: the SDK attaches frame locals to an event,
-and the refusing frame holds the whole subtitle text.
+WARNING and **not** passed to `capture_exception`: it is the user's file, not a fault to track.
 
 Overcast (from its 2026.12 release, observed 2026-12-11) exports its own transcript of an episode
 as such an SRT, so an Overcast episode can be summarized from it instead of the
@@ -291,6 +289,15 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   Picking a proxy with `random.choice` inside a retried body is **rejected**: an independent random
   pick repeats the failed proxy. The rotation is per request, not module-global, because telebot
   workers run concurrently.
+- **Sentry events carry no summarized content.** The SDK attaches every frame's local variables
+  to an event, and a failure on a text path (a `RetryError` after empty model responses, say)
+  has frames holding the whole transcript, webpage text or subtitle. `config.py` therefore
+  passes `data_collection={"stack_frame_variables": {"mode": "denylist", "terms": […]}}`: a
+  local whose name contains one of the terms (`text`, `content`, `parts`, `messages`, `args`,
+  `kw` — the last two for tenacity's and the `openai` client's pass-through frames) is sent
+  as a placeholder. The terms were found by capturing a real failed SRT summary;
+  `test_sentry_event_carries_no_subtitle_text` pins it, with the SDK default as the control
+  that does leak. A new variable holding content needs a name the terms cover, or a new term.
 - **Sentry log collection needs the integration listed.** sentry-sdk 3 no longer enables
   `LoggingIntegration` by default, so `config.py` passes `LoggingIntegration()` to `sentry_sdk.init`;
   without it stdlib `logging` records stop reaching Sentry Logs while error capture keeps working

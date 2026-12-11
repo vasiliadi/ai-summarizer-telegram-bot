@@ -397,3 +397,20 @@ def test_srt_to_text_strips_unterminated_markup_in_linear_time():
 
     assert srt_to_text(raw) == line
     assert time.perf_counter() - start < 1
+
+
+def test_srt_to_text_keeps_dialogue_after_a_timing_prefix():
+    """Test a cue line that only starts like a timing line is kept as text."""
+    raw = (
+        b"1\n00:00:01,000 --> 00:00:02,000\n"
+        b"00:00:03,000 --> 00:00:04,000 is the example to copy.\n"
+    )
+
+    assert srt_to_text(raw) == "00:00:03,000 --> 00:00:04,000 is the example to copy."
+
+
+def test_srt_to_text_accepts_positioning_fields_on_a_timing_line():
+    """Test a timing line with SubRip coordinates and trailing spaces is dropped."""
+    raw = b"1\n00:00:01,000 --> 00:00:02,000 X1:100 X2:200 Y1:10 Y2:50  \nHi\n"
+
+    assert srt_to_text(raw) == "Hi"

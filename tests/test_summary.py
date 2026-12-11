@@ -1,3 +1,4 @@
+import json
 import logging
 from dataclasses import replace
 from textwrap import dedent
@@ -5,11 +6,12 @@ from types import SimpleNamespace
 
 import httpx2
 import pytest
+import sentry_sdk
 from openai import APIStatusError
 from telebot.types import File
 from tenacity import RetryError
 
-from config import DEFAULT_MODEL_ID_FOR_SUMMARY, ModelSpec
+from config import DEFAULT_MODEL_ID_FOR_SUMMARY, SENTRY_DATA_COLLECTION, ModelSpec
 from domain import PrefixedText, SummarySettings
 from exceptions import (
     FetchTranscriptError,
@@ -17,6 +19,7 @@ from exceptions import (
     SubtitleError,
     TranscriptionError,
 )
+from llm import LLMClient
 from prompts import PROMPTS
 from summary import Summarizer
 
@@ -952,3 +955,48 @@ def test_summarize_pocketcasts_without_transcript_falls_back_to_download(mocker)
         kind="pocketcasts",
     )
     assert mock_via_transcription.call_args.kwargs["data"] == "dl.mp3"
+
+
+@pytest.mark.parametrize(
+    ("data_collection", "leaks"),
+    [({}, True), (SENTRY_DATA_COLLECTION, False)],
+)
+def test_sentry_event_carries_no_subtitle_text(
+    mocker,
+    tmp_path,
+    data_collection,
+    leaks,
+):
+    """Test a failed SRT summary reaches Sentry without the subtitle in frame locals.
+
+    The SDK default is the control: it does attach the text, so the test can tell.
+    """
+    secret = "SECRET SUBTITLE LINE"
+    srt = tmp_path / "subs"
+    srt.write_text(f"1\n00:00:01,000 --> 00:00:02,000\n{secret}\n")
+    openai_client = mocker.MagicMock()
+    openai_client.chat.completions.create.return_value = SimpleNamespace(choices=[])
+    summarizer, fakes = _make_summarizer(mocker)
+    summarizer._llm_client = LLMClient(openai_client)
+    fakes.downloader.download_tg.return_value = str(srt)
+    mocker.patch("summary.clean_up")
+    mocker.patch("tenacity.nap.time.sleep")
+    events = []
+    client = sentry_sdk.Client(
+        dsn="https://key@o0.ingest.sentry.io/0",
+        data_collection=data_collection,
+        before_send=lambda event, _hint: events.append(event),
+    )
+
+    with sentry_sdk.new_scope() as scope:
+        scope.set_client(client)
+        with pytest.raises(RetryError) as excinfo:
+            summarizer.summarize_with_document(
+                file=mocker.MagicMock(),
+                mime_type="application/x-subrip",
+                settings=SETTINGS,
+            )
+        scope.capture_exception(excinfo.value)
+
+    assert len(events) == 1
+    assert (secret in json.dumps(events, default=str)) is leaks

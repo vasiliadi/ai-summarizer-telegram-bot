@@ -64,9 +64,10 @@ LANGFUSE_BASE_URL=""
 `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are optional — set both to trace
 model calls to [Langfuse](https://langfuse.com); leave them unset to disable
 tracing. Only calls whose input is text (webpages and transcripts, including
-the transcript of an audio or video message and the text of an `.srt` subtitle
-file) are traced: any other document reaches the model as a file reference,
-which Langfuse would record as token usage with no readable content. `LANGFUSE_BASE_URL`
+the transcript of an audio or video message and the text of a UTF-8 or UTF-16
+`.srt` subtitle file) are traced: any other document, an `.srt` in another
+encoding included, reaches the model as a file reference, which Langfuse would
+record as token usage with no readable content. `LANGFUSE_BASE_URL`
 defaults to Langfuse Cloud (EU); use
 `https://us.cloud.langfuse.com` for the US region or your self-hosted URL
 (a self-hosted server must run Langfuse v4.59.0 or newer, which the pinned
@@ -294,8 +295,10 @@ bot needs. What reaches the model depends on the content:
 
 - **Audio, voice, video, video notes, and podcast/YouTube audio** are transcribed by
   [MAI-Transcribe-2.5](https://openrouter.ai/microsoft/mai-transcribe-2.5) on OpenRouter first, then summarized by the model you chose (the 📝 prefix marks this).
-- **Subtitle files** (`.srt`, such as an Overcast transcript export) are read as text, without
-  their timings, and summarized by the model you chose (the 🎙️ prefix marks this).
+- **Subtitle files** (`.srt`, such as an Overcast transcript export) in UTF-8 or UTF-16 are read
+  as text, without their timings, and summarized by the model you chose (the 🎙️ prefix marks
+  this). An `.srt` in another encoding, such as CP1251, is handled like a plain-text document
+  below instead: uploaded whole, timings included, with no prefix.
 - **Documents** — PDF, RTF, CSV, plain text — are uploaded to OpenRouter's Files API, handed
   to the model you chose, and deleted afterwards. A model registered as unable to read files
   is replaced by the default model for that one message. Your saved model is not changed, and

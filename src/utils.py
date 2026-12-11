@@ -171,7 +171,9 @@ def is_srt_document(file_name: str | None, mime_type: str | None) -> bool:
 
 # Neither part may span another opener, which keeps unterminated markup linear.
 _SRT_MARKUP_RE = re.compile(r"</?[a-zA-Z][^<>]*>|\{\\[^{}]*\}")
-_SRT_TIMING_RE = re.compile(r"\s*\d+:\d{2}:\d{2}[,.]\d+\s*-->\s*\d+:\d{2}:\d{2}[,.]\d+")
+_SRT_TIMING_RE = re.compile(
+    r"\s*\d+:\d{2}:\d{2}[,.]\d+\s*-->\s*\d+:\d{2}:\d{2}[,.]\d+(?:\s+\w+:\S+)*\s*",
+)
 
 
 def srt_to_text(raw: bytes) -> str:
@@ -196,11 +198,11 @@ def srt_to_text(raw: bytes) -> str:
     cue: list[str] = []
     in_cue = False
     for i, line in enumerate(lines):
-        is_timing = _SRT_TIMING_RE.match(line) is not None
+        is_timing = _SRT_TIMING_RE.fullmatch(line) is not None
         is_index = (
             line.strip().isdigit()
             and i + 1 < len(lines)
-            and _SRT_TIMING_RE.match(lines[i + 1]) is not None
+            and _SRT_TIMING_RE.fullmatch(lines[i + 1]) is not None
         )
         if is_timing or is_index or not line.strip():
             if cue:
