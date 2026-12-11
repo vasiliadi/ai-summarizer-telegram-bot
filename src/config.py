@@ -29,12 +29,7 @@ if os.environ.get("ENV") != "PROD":
 # Sentry.io config
 # See architecture.md → *Sentry log collection needs the integration listed* and
 # *Sentry events carry no summarized content*.
-SENTRY_DATA_COLLECTION: DataCollectionUserOptions = {
-    "stack_frame_variables": {
-        "mode": "denylist",
-        "terms": ["text", "content", "parts", "messages", "args", "kw"],
-    },
-}
+SENTRY_DATA_COLLECTION: DataCollectionUserOptions = {"stack_frame_variables": False}
 sentry_sdk.init(
     dsn=os.environ["SENTRY_DSN"],
     integrations=[LoggingIntegration()],

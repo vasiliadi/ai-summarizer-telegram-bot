@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import httpx2
 import pytest
 import sentry_sdk
-from openai import APIStatusError
+from openai import APIStatusError, OpenAI
 from telebot.types import File
 from tenacity import RetryError
 
@@ -969,13 +969,21 @@ def test_sentry_event_carries_no_subtitle_text(
 ):
     """Test a failed SRT summary reaches Sentry without the subtitle in frame locals.
 
-    The SDK default is the control: it does attach the text, so the test can tell.
+    A real `openai` client fails with HTTP 500, so the SDK's own frames, whose
+    request objects hold the text, are captured too. The SDK default is the
+    control: it does attach the text, so the test can tell.
     """
     secret = "SECRET SUBTITLE LINE"
     srt = tmp_path / "subs"
     srt.write_text(f"1\n00:00:01,000 --> 00:00:02,000\n{secret}\n")
-    openai_client = mocker.MagicMock()
-    openai_client.chat.completions.create.return_value = SimpleNamespace(choices=[])
+    openai_client = OpenAI(
+        api_key="mock_openrouter_key",
+        base_url="https://openrouter.ai/api/v1",
+        max_retries=0,
+        http_client=httpx2.Client(
+            transport=httpx2.MockTransport(lambda _request: httpx2.Response(500)),
+        ),
+    )
     summarizer, fakes = _make_summarizer(mocker)
     summarizer._llm_client = LLMClient(openai_client)
     fakes.downloader.download_tg.return_value = str(srt)
@@ -998,5 +1006,5 @@ def test_sentry_event_carries_no_subtitle_text(
             )
         scope.capture_exception(excinfo.value)
 
-    assert len(events) == 1
+    assert events
     assert (secret in json.dumps(events, default=str)) is leaks

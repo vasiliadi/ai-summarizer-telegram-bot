@@ -289,15 +289,15 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   Picking a proxy with `random.choice` inside a retried body is **rejected**: an independent random
   pick repeats the failed proxy. The rotation is per request, not module-global, because telebot
   workers run concurrently.
-- **Sentry events carry no summarized content.** The SDK attaches every frame's local variables
-  to an event, and a failure on a text path (a `RetryError` after empty model responses, say)
-  has frames holding the whole transcript, webpage text or subtitle. `config.py` therefore
-  passes `data_collection={"stack_frame_variables": {"mode": "denylist", "terms": […]}}`: a
-  local whose name contains one of the terms (`text`, `content`, `parts`, `messages`, `args`,
-  `kw` — the last two for tenacity's and the `openai` client's pass-through frames) is sent
-  as a placeholder. The terms were found by capturing a real failed SRT summary;
-  `test_sentry_event_carries_no_subtitle_text` pins it, with the SDK default as the control
-  that does leak. A new variable holding content needs a name the terms cover, or a new term.
+- **Sentry events carry no summarized content.** By default the SDK attaches every frame's local
+  variables to an event, and a failure on a text path (a `RetryError` after a model error, say)
+  has frames holding the whole transcript, webpage text or subtitle — the `openai` SDK's own
+  frames too, nested in request objects (`body`, `options`). `config.py` therefore passes
+  `data_collection={"stack_frame_variables": False}`: events keep stack traces and source
+  lines, but no variable values. A name-based denylist is **rejected**: it filters top-level
+  names only, and a real request through the `openai` client still leaked the text through
+  nested fields. `test_sentry_event_carries_no_subtitle_text` pins this with a real client on
+  an HTTP 500, the SDK default as the control that does leak.
 - **Sentry log collection needs the integration listed.** sentry-sdk 3 no longer enables
   `LoggingIntegration` by default, so `config.py` passes `LoggingIntegration()` to `sentry_sdk.init`;
   without it stdlib `logging` records stop reaching Sentry Logs while error capture keeps working
