@@ -370,8 +370,11 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     both ids checked as UUIDs). A share link (`pca.st/episode/<episode uuid>`) carries no
     podcast UUID, so `handle_url` expands it with `UrlResolver` before `classify_url`: it
     redirects (302, observed 2026-12-10) to the full episode URL. The quota pre-check runs
-    before that request. Other `pca.st` links, and a share link whose redirect fails, stay
-    "web"; `WebParser.parse(resolve=False)` then skips a second, identical redirect lookup.
+    before that request. The link is classified by whatever `resolve` returns: an error on a
+    later hop keeps the last hop that passed the guard, which can already be the episode URL. If
+    it returns the share link itself (first request failed, a blocked hop, the redirect cap), the
+    link stays "web" and `WebParser.parse(resolve=False)` skips a second, identical lookup.
+    Other `pca.st` links are plain "web" links, resolved by `WebParser.parse` as usual.
     `podcast-api.pocketcasts.com/podcast/full/<podcast uuid>` redirects to a gzipped JSON
     file listing **every** episode of the podcast, each with its
     `uuid` and audio `url`. The API is unofficial; it was chosen over the episode page's
