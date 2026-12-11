@@ -5,14 +5,14 @@ from typing import TYPE_CHECKING
 
 from config import DEFAULT_MODEL_ID_FOR_SUMMARY, MODEL_SPECS, TG_MAX_FILE_SIZE
 from domain import SummarySettings, format_prefixed_summary
-from utils import MEDIA_KINDS, classify_url
+from utils import MEDIA_KINDS, classify_url, is_pocketcasts_share_link
 
 if TYPE_CHECKING:
     import telebot
     from telebot.types import Audio, Document, File, Message, Video, VideoNote, Voice
 
     from models import UsersOrm
-    from parsing import WebParser
+    from parsing import UrlResolver, WebParser
     from services import Messenger, QuotaManager
     from summary import Summarizer
 
@@ -31,6 +31,7 @@ class MessageHandlers:
         summarizer: Summarizer,
         web_parser: WebParser,
         quota_manager: QuotaManager,
+        url_resolver: UrlResolver,
     ) -> None:
         """Store the injected collaborators used to handle Telegram messages."""
         self._bot = bot
@@ -38,6 +39,7 @@ class MessageHandlers:
         self._summarizer = summarizer
         self._web_parser = web_parser
         self._quota_manager = quota_manager
+        self._url_resolver = url_resolver
 
     @staticmethod
     def _settings(user: UsersOrm) -> SummarySettings:
@@ -134,6 +136,9 @@ class MessageHandlers:
 
     def handle_url(self, message: Message, user: UsersOrm, url: str) -> None:
         """Handle URL processing."""
+        # A share link lacks the podcast uuid; the episode URL it redirects to has both.
+        if is_pocketcasts_share_link(url):
+            url = self._url_resolver.resolve(url)
         kind = classify_url(url)
         if kind in MEDIA_KINDS:
             answer = self._summarizer.summarize(

@@ -9,6 +9,7 @@ from utils import (
     clean_up,
     compress_audio,
     generate_temporary_name,
+    is_pocketcasts_share_link,
     pocketcasts_episode,
     pocketcasts_uuids,
 )
@@ -73,6 +74,22 @@ def test_classify_url_castro_non_episode_path_is_web():
 def test_classify_url_podcast_services(url, kind):
     """Test classify_url treats only https episode links as podcast media."""
     assert classify_url(url) == kind
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://pca.st/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a", True),
+        ("https://WWW.PCA.ST/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a", True),
+        ("http://pca.st/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a", False),
+        ("https://pca.st/podcast/7c6de350-c538-012f-7d91-723c91aeae46", False),
+        ("https://castro.fm/episode/123", False),
+        ("https://[", False),
+    ],
+)
+def test_is_pocketcasts_share_link(url, expected):
+    """Test only https pca.st episode links count as Pocket Casts share links."""
+    assert is_pocketcasts_share_link(url) is expected
 
 
 def test_classify_url_malformed_no_host():

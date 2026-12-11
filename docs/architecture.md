@@ -364,7 +364,10 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     selector is scoped to `<audio>`, so a `<picture><source>` cannot shadow it). The `src` can
     end in `#t=0`; libcurl never sends a fragment, so it is left on.
   - **Pocket Casts** (`pocketcasts.com/podcast/<slug>/<podcast uuid>/<slug>/<episode uuid>`,
-    both ids checked as UUIDs; share links such as `pca.st/…` stay "web"):
+    both ids checked as UUIDs). A share link (`pca.st/episode/<episode uuid>`) carries no
+    podcast UUID, so `handle_url` expands it with `UrlResolver` before `classify_url`: it
+    redirects (302, observed 2026-12-10) to the full episode URL. Other `pca.st` links, and a
+    share link whose redirect fails, stay "web".
     `podcast-api.pocketcasts.com/podcast/full/<podcast uuid>` redirects to a gzipped JSON
     file listing **every** episode of the podcast, each with its
     `uuid` and audio `url`. The API is unofficial; it was chosen over the episode page's

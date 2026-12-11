@@ -56,10 +56,11 @@ def build_container() -> Container:
     openrouter_files = OpenRouterFiles(config.openrouter_client)
     llm_client = LLMClient(config.openrouter_client)
     downloader = Downloader(config.TG_API_TOKEN)
+    url_resolver = UrlResolver()
     web_parser = WebParser(
         ExaBackend(config.exa_client),
         TavilyBackend(config.tavily_client),
-        UrlResolver(),
+        url_resolver,
         BlockedPageDetector(config.OPENROUTER_API_KEY),
     )
     audio_transcriber = AudioTranscriber(config.openrouter_client)
@@ -85,5 +86,6 @@ def build_container() -> Container:
             summarizer,
             web_parser,
             quota_manager,
+            url_resolver,
         ),
     )

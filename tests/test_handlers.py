@@ -22,6 +22,7 @@ def _make_handlers(mocker):
         summarizer=mocker.MagicMock(),
         web_parser=mocker.MagicMock(),
         quota_manager=mocker.MagicMock(),
+        url_resolver=mocker.MagicMock(),
     )
     handlers = MessageHandlers(
         fakes.bot,
@@ -29,6 +30,7 @@ def _make_handlers(mocker):
         fakes.summarizer,
         fakes.web_parser,
         fakes.quota_manager,
+        fakes.url_resolver,
     )
     return handlers, fakes
 
@@ -176,6 +178,34 @@ def test_handle_url_podcast_pattern(message_factory, mocker, url):
     handlers.handle_url(msg, user, url)
 
     assert fakes.summarizer.summarize.call_args.kwargs["data"] == url
+
+
+def test_handle_url_pocketcasts_share_link_is_expanded(message_factory, mocker):
+    """Test a pca.st share link is resolved, then summarized as the full episode URL."""
+    url = "https://pca.st/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a"
+    full = (
+        "https://pocketcasts.com/podcast/show/7c6de350-c538-012f-7d91-723c91aeae46"
+        "/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a"
+    )
+    msg = message_factory(content_type="text", text=url)
+    handlers, fakes = _make_handlers(mocker)
+    fakes.url_resolver.resolve.return_value = full
+
+    handlers.handle_url(msg, mocker.MagicMock(), url)
+
+    fakes.url_resolver.resolve.assert_called_once_with(url)
+    assert fakes.summarizer.summarize.call_args.kwargs["data"] == full
+
+
+def test_handle_url_skips_resolver_for_other_links(message_factory, mocker):
+    """Test only share links pay for a redirect lookup before routing."""
+    url = "https://castro.fm/episode/123"
+    msg = message_factory(content_type="text", text=url)
+    handlers, fakes = _make_handlers(mocker)
+
+    handlers.handle_url(msg, mocker.MagicMock(), url)
+
+    fakes.url_resolver.resolve.assert_not_called()
 
 
 def test_handle_url_other_http_pattern(message_factory, mocker):
