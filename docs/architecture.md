@@ -149,9 +149,12 @@ Telegram update
   handlers.py:                                                 ▼
     audio / voice / video / video_note ► summarize(File)
     document ────────────────────► summarize_with_document(File, mime)
-    text (treated as URL) ── classify_url ──┬─ MEDIA_KINDS ► summarize(url)
-                                            └─ "web"  ► WebParser.parse → summarize_text
-                                                        (UrlResolver → Exa → Tavily)
+    text (treated as URL) ─┬─ pca.st share link: quota pre-check → UrlResolver
+                           ▼
+                      classify_url ──┬─ MEDIA_KINDS ► summarize(url)
+                                     └─ "web"  ► WebParser.parse → summarize_text
+                                                 (UrlResolver → Exa → Tavily; a share
+                                                  link is not resolved twice)
 ```
 
 ### Summarizer input branching (`summary.py:summarize`)
@@ -366,8 +369,9 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   - **Pocket Casts** (`pocketcasts.com/podcast/<slug>/<podcast uuid>/<slug>/<episode uuid>`,
     both ids checked as UUIDs). A share link (`pca.st/episode/<episode uuid>`) carries no
     podcast UUID, so `handle_url` expands it with `UrlResolver` before `classify_url`: it
-    redirects (302, observed 2026-12-10) to the full episode URL. Other `pca.st` links, and a
-    share link whose redirect fails, stay "web".
+    redirects (302, observed 2026-12-10) to the full episode URL. The quota pre-check runs
+    before that request. Other `pca.st` links, and a share link whose redirect fails, stay
+    "web"; `WebParser.parse(resolve=False)` then skips a second, identical redirect lookup.
     `podcast-api.pocketcasts.com/podcast/full/<podcast uuid>` redirects to a gzipped JSON
     file listing **every** episode of the podcast, each with its
     `uuid` and audio `url`. The API is unofficial; it was chosen over the episode page's

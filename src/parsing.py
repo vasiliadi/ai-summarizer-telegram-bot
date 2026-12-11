@@ -302,10 +302,11 @@ class WebParser:
             raise WebParseError(msg)
         return PrefixedText(text=text, prefix=backend.prefix)
 
-    def parse(self, url: str) -> PrefixedText:
+    def parse(self, url: str, *, resolve: bool = True) -> PrefixedText:
         """Resolve redirects, then extract main textual content from the URL.
 
-        Resolves the final destination (best-effort, SSRF-guarded), parses with
+        Resolves the final destination (best-effort, SSRF-guarded) unless the
+        caller already did (`resolve=False`), parses with
         the primary backend first, and falls back to the secondary on failure —
         including a block page.
 
@@ -318,7 +319,8 @@ class WebParser:
                 without attempting the fallback.
 
         """
-        url = self._resolver.resolve(url)
+        if resolve:
+            url = self._resolver.resolve(url)
         try:
             return self._extract(self._primary, url)
         except WebParseError as primary_error:

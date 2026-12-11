@@ -197,6 +197,38 @@ def test_handle_url_pocketcasts_share_link_is_expanded(message_factory, mocker):
     assert fakes.summarizer.summarize.call_args.kwargs["data"] == full
 
 
+def test_handle_url_share_link_checks_quota_before_resolving(message_factory, mocker):
+    """Test an over-quota user's share link makes no redirect request."""
+    url = "https://pca.st/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a"
+    msg = message_factory(content_type="text", text=url)
+    handlers, fakes = _make_handlers(mocker)
+    fakes.quota_manager.check_quota.side_effect = LimitExceededError
+
+    with pytest.raises(LimitExceededError):
+        handlers.handle_url(msg, mocker.MagicMock(), url)
+
+    fakes.url_resolver.resolve.assert_not_called()
+
+
+def test_handle_url_unresolved_share_link_is_parsed_without_resolving_again(
+    message_factory,
+    mocker,
+):
+    """Test a share link whose redirect fails goes to the web path, resolved once."""
+    url = "https://pca.st/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a"
+    msg = message_factory(content_type="text", text=url)
+    handlers, fakes = _make_handlers(mocker)
+    fakes.url_resolver.resolve.return_value = url
+    fakes.web_parser.parse.return_value = PrefixedText(text="Page.", prefix="🌐")
+    fakes.summarizer.summarize_text.return_value = "Summary."
+
+    handlers.handle_url(msg, mocker.MagicMock(), url)
+
+    fakes.web_parser.parse.assert_called_once_with(url, resolve=False)
+    fakes.quota_manager.check_quota.assert_called_once()
+    fakes.summarizer.summarize.assert_not_called()
+
+
 def test_handle_url_skips_resolver_for_other_links(message_factory, mocker):
     """Test only share links pay for a redirect lookup before routing."""
     url = "https://castro.fm/episode/123"
@@ -222,7 +254,7 @@ def test_handle_url_other_http_pattern(message_factory, mocker):
 
     handlers.handle_url(msg, user, url)
 
-    fakes.web_parser.parse.assert_called_once_with(url)
+    fakes.web_parser.parse.assert_called_once_with(url, resolve=True)
     assert (
         fakes.summarizer.summarize_text.call_args.kwargs["text"]
         == "Parsed page content."

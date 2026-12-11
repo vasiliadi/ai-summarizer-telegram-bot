@@ -134,10 +134,20 @@ class MessageHandlers:
         )
         self._messenger.send_answer(message, answer)
 
+    def _check_quota(self, user: UsersOrm) -> None:
+        """Run the non-consuming quota pre-check before any outbound request."""
+        self._quota_manager.check_quota(
+            user_id=user.user_id,
+            daily_limit=user.daily_limit,
+            quantity=0,
+        )
+
     def handle_url(self, message: Message, user: UsersOrm, url: str) -> None:
         """Handle URL processing."""
         # A share link lacks the podcast uuid; the episode URL it redirects to has both.
-        if is_pocketcasts_share_link(url):
+        resolved = is_pocketcasts_share_link(url)
+        if resolved:
+            self._check_quota(user)
             url = self._url_resolver.resolve(url)
         kind = classify_url(url)
         if kind in MEDIA_KINDS:
@@ -147,12 +157,9 @@ class MessageHandlers:
             )
             self._messenger.send_answer(message, answer)
         elif kind == "web":
-            self._quota_manager.check_quota(
-                user_id=user.user_id,
-                daily_limit=user.daily_limit,
-                quantity=0,
-            )
-            parsed = self._web_parser.parse(url)
+            if not resolved:
+                self._check_quota(user)
+            parsed = self._web_parser.parse(url, resolve=not resolved)
             answer = format_prefixed_summary(
                 parsed.prefix,
                 self._summarizer.summarize_text(
