@@ -402,6 +402,37 @@ def test_summarize_with_document_summarizes_srt_as_text(mocker, tmp_path):
     mock_clean_up.assert_called_once_with(file=str(srt))
 
 
+def test_summarize_with_document_uploads_an_srt_that_is_not_utf8(mocker, tmp_path):
+    """Test an SRT that does not decode goes to the Files API as plain text.
+
+    The chosen model takes no file, so the upload also takes the document failover.
+    """
+    srt = tmp_path / "subs"
+    srt.write_bytes("1\n00:00:01,000 --> 00:00:02,000\nCafé\n".encode("latin-1"))
+    summarizer, fakes = _make_summarizer(mocker)
+    fakes.downloader.download_tg.return_value = str(srt)
+    fakes.openrouter_files.upload.return_value = "or_file_123"
+    fakes.llm_client.run.return_value = "- document point"
+    mock_clean_up = mocker.patch("summary.clean_up")
+
+    result = summarizer.summarize_with_document(
+        file=mocker.MagicMock(),
+        mime_type="application/x-subrip",
+        settings=replace(SETTINGS, model="deepseek/deepseek-v4.1-flash"),
+    )
+
+    assert result == "- document point"
+    fakes.openrouter_files.upload.assert_called_once_with(
+        file=str(srt),
+        mime_type="text/plain",
+    )
+    assert fakes.llm_client.run.call_args.kwargs["model_id"] == (
+        DEFAULT_MODEL_ID_FOR_SUMMARY
+    )
+    fakes.openrouter_files.delete.assert_called_once_with("or_file_123")
+    mock_clean_up.assert_called_once_with(file=str(srt))
+
+
 def test_summarize_with_document_refuses_an_srt_without_text(mocker, tmp_path):
     """Test an SRT with no cue text raises instead of summarizing the prompt alone."""
     srt = tmp_path / "subs"

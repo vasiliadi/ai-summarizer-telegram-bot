@@ -83,10 +83,18 @@ class Summarizer:
     ) -> str:
         """Upload a local document to OpenRouter, summarize it, then delete the upload.
 
+        A model that takes no file is replaced by `DEFAULT_MODEL_ID_FOR_SUMMARY`.
         The caller owns `file` on disk, has already run the non-consuming quota
         pre-check, and carries the `@retry` this runs under — so this method must
         stay undecorated.
         """
+        if not MODEL_SPECS[settings.model].supports_files:
+            logger.warning(
+                "%s takes no uploaded file, summarizing this document with %s",
+                settings.model,
+                DEFAULT_MODEL_ID_FOR_SUMMARY,
+            )
+            settings = replace(settings, model=DEFAULT_MODEL_ID_FOR_SUMMARY)
         prompt = dedent(PROMPTS[settings.prompt_key]).strip()
         file_id = self._openrouter_files.upload(file=file, mime_type=mime_type)
         try:
@@ -198,23 +206,9 @@ class Summarizer:
         if mime_type == SRT_MIME_TYPE:
             data = self._downloader.download_tg(file)
             try:
-                text = srt_to_text(Path(data).read_bytes())
+                return self._summarize_srt(data=data, settings=settings)
             finally:
                 clean_up(file=data)
-            if not text:
-                msg = "Subtitle file has no text"
-                raise ValueError(msg)
-            return format_prefixed_summary(
-                "🎙️",
-                self.summarize_text(text=text, settings=settings),
-            )
-        if not MODEL_SPECS[settings.model].supports_files:
-            logger.warning(
-                "%s takes no uploaded file, summarizing this document with %s",
-                settings.model,
-                DEFAULT_MODEL_ID_FOR_SUMMARY,
-            )
-            settings = replace(settings, model=DEFAULT_MODEL_ID_FOR_SUMMARY)
         data = self._downloader.download_tg(file)
         try:
             return self._summarize_uploaded_file(
@@ -224,6 +218,28 @@ class Summarizer:
             )
         finally:
             clean_up(file=data)
+
+    def _summarize_srt(self, data: str, settings: SummarySettings) -> str:
+        """Summarize an SRT file's cue text, or upload a file that is not UTF-8.
+
+        See architecture.md → *Subtitle files are summarized as text*.
+        """
+        try:
+            text = srt_to_text(Path(data).read_bytes())
+        except UnicodeDecodeError:
+            logger.warning("SRT file is not UTF-8, uploading it as text/plain")
+            return self._summarize_uploaded_file(
+                file=data,
+                mime_type="text/plain",
+                settings=settings,
+            )
+        if not text:
+            msg = "Subtitle file has no text"
+            raise ValueError(msg)
+        return format_prefixed_summary(
+            "🎙️",
+            self.summarize_text(text=text, settings=settings),
+        )
 
     def summarize(
         self,

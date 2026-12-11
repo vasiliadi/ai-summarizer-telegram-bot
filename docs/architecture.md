@@ -212,15 +212,18 @@ failover. Set the flag from a probe of the model, not from OpenRouter's catalog 
 
 #### Subtitle files are summarized as text
 
-An `.srt` document never reaches the Files API. `utils.is_srt_document` recognizes it by its
+A UTF-8 or UTF-16 `.srt` document never reaches the Files API. `utils.is_srt_document` recognizes it by its
 file name or `application/x-subrip`, because Telegram passes the sender's MIME guess, and
 `handle_document` hands it on as `SRT_MIME_TYPE` whatever that guess was. `srt_to_text` drops
 cue numbers, timings and styling tags, keeps one cue per line, and the text goes to
 `summarize_text` with the user's own model (no failover), prefixed 🎙️. Stripping the timings
 cut the Overcast export checked by a fifth. A cue line is not merged with the next, although
 Overcast splits sentences across cues: the model reads it fine. Decoding follows the Pocket
-Casts rule (BOM, then UTF-8, never lossily); a file that does not decode, or has no cue text,
-raises and is answered as an unexpected error, since there is no fallback to run.
+Casts rule (BOM, then UTF-8, never lossily). A file that does not decode — typically a CP1251
+Russian or Ukrainian subtitle — is uploaded whole as `text/plain` and takes the document path
+above (failover included, no prefix), as any `.srt` labelled `text/plain` did before SRT
+support. Guessing a legacy codepage instead is **rejected**: a wrong guess decodes without error into wrong text, and the model gets no signal. A file
+with no cue text raises and is answered as an unexpected error.
 
 Overcast (from its 2026.12 release, observed 2026-12-11) exports its own transcript of an episode
 as such an SRT, so an Overcast episode can be summarized from it instead of the
