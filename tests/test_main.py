@@ -409,9 +409,10 @@ def test_handle_message_podcast_audio_not_found(message_factory, mocker):
 
 
 def test_handle_message_subtitle_error(message_factory, mocker):
-    """Test handle_message replies with the reason a subtitle file was refused."""
+    """Test a refused subtitle is explained and kept out of Sentry events."""
     msg = message_factory(content_type="document")
     app, fakes = make_app(mocker)
+    mock_capture = mocker.patch("main.capture_exception")
     fakes.user_repo.select_user.return_value = mocker.MagicMock(approved=True)
     mocker.patch.object(
         app,
@@ -422,6 +423,7 @@ def test_handle_message_subtitle_error(message_factory, mocker):
     app.handle_message(msg)
 
     fakes.bot.reply_to.assert_called_once_with(msg, "The subtitle file has no text.")
+    mock_capture.assert_not_called()
 
 
 def test_handle_message_unexpected_error(message_factory, mocker):

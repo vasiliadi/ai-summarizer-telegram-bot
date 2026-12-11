@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import signal
 from contextlib import suppress
 from textwrap import dedent
@@ -45,6 +46,8 @@ if TYPE_CHECKING:
     from handlers import MessageHandlers
     from models import UsersOrm
     from services import QuotaManager, Tracer
+
+logger = logging.getLogger(__name__)
 
 
 class BotApp:
@@ -322,7 +325,9 @@ class BotApp:
                 "Check provided URL, looks like the page is not available.",
             )
         except SubtitleError as e:
-            capture_exception(e)
+            # Not captured: its frames hold the subtitle text. See architecture.md →
+            # *Subtitle files are summarized as text*.
+            logger.warning("Subtitle file refused: %s", e)
             self._bot.reply_to(message, str(e))
         except PodcastAudioNotFoundError as e:
             capture_exception(e)

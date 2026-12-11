@@ -1,5 +1,6 @@
 import itertools
 import logging
+import time
 
 import pytest
 
@@ -374,3 +375,25 @@ def test_srt_to_text_refuses_utf16_without_a_bom():
 
     with pytest.raises(UnicodeDecodeError):
         srt_to_text(raw)
+
+
+def test_srt_to_text_keeps_an_arrow_in_dialogue():
+    """Test only a full timing line is dropped, not cue text holding an arrow."""
+    raw = b"1\n00:00:01,000 --> 00:00:02,000\nclick File --> Export\n"
+
+    assert srt_to_text(raw) == "click File --> Export"
+
+
+def test_srt_to_text_ignores_text_outside_a_cue():
+    """Test a file with no timing line yields no text."""
+    assert srt_to_text(b"Just some notes\nwith --> an arrow\n") == ""
+
+
+def test_srt_to_text_strips_unterminated_markup_in_linear_time():
+    """Test a long line of unclosed tags is parsed quickly and kept as text."""
+    line = "<a" * 200_000 + "{\\b" * 200_000
+    raw = f"1\n00:00:01,000 --> 00:00:02,000\n{line}\n".encode()
+    start = time.perf_counter()
+
+    assert srt_to_text(raw) == line
+    assert time.perf_counter() - start < 1

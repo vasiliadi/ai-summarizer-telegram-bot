@@ -224,11 +224,15 @@ Russian or Ukrainian subtitle — is uploaded whole as `text/plain` and takes th
 above (failover included, no prefix), as any `.srt` labelled `text/plain` did before SRT
 support. Text holding a NUL counts as undecoded: it is BOM-less UTF-16, which decodes as
 UTF-8 without error. Guessing a legacy codepage instead is **rejected**: a wrong guess decodes
-without error into wrong text, and the model gets no signal. Cues are found line by line, so
-a file without blank lines between cues still loses its numbers and timings; only tag-shaped
-markup is stripped, so `x < 5` survives. A file with no cue text, or with more than
+without error into wrong text, and the model gets no signal. Cues are found line by line: text
+counts only after a full timing line (so a `-->` in dialogue survives, and a file with no
+timing line has no cue text), and a file without blank lines between cues still loses its
+numbers and timings. Only tag-shaped markup is stripped, so `x < 5` survives, and its pattern
+never spans another opener, which keeps a long run of unclosed tags linear. A file with no cue text, or with more than
 `SRT_MAX_CHARS` (500,000 characters, about ten hours of speech, ASSUMED to fit the registered
-models' context), raises `SubtitleError`, whose message `handle_message` sends as the reply.
+models' context), raises `SubtitleError`, whose message `handle_message` sends as the reply. It is logged at
+WARNING and **not** passed to `capture_exception`: the SDK attaches frame locals to an event,
+and the refusing frame holds the whole subtitle text.
 
 Overcast (from its 2026.12 release, observed 2026-12-11) exports its own transcript of an episode
 as such an SRT, so an Overcast episode can be summarized from it instead of the
@@ -271,8 +275,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 - **Retries.** Network/model calls use `tenacity` `@retry`; persistent failure
   surfaces as `RetryError`, which `handle_message` maps to a user-facing
   "try again later" message. Other mapped errors: `LimitExceededError`,
-  `WebParseError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL,
-  as on Castro since its sale). All exceptions are sent to Sentry via `capture_exception`.
+  `WebParseError`, `SubtitleError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL,
+  as on Castro since its sale). All exceptions except `SubtitleError` (see *Subtitle files are summarized as text*) are sent to Sentry via `capture_exception`.
 - **A streamed download's timeout is not a total.** With `stream=True`, curl_cffi's `(connect, read)`
   tuple sets a connect limit plus a stall limit (no bytes for connect + read seconds), never a cap on
   the whole transfer. So `Downloader` retries `Timeout` like a connection error: it means a stuck

@@ -64,9 +64,9 @@ LANGFUSE_BASE_URL=""
 `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are optional — set both to trace
 model calls to [Langfuse](https://langfuse.com); leave them unset to disable
 tracing. Only calls whose input is text (webpages and transcripts, including
-the transcript of an audio or video message) are traced: a document reaches the
-model as a file reference, which Langfuse would record as token usage with no
-readable content. `LANGFUSE_BASE_URL`
+the transcript of an audio or video message and the text of an `.srt` subtitle
+file) are traced: any other document reaches the model as a file reference,
+which Langfuse would record as token usage with no readable content. `LANGFUSE_BASE_URL`
 defaults to Langfuse Cloud (EU); use
 `https://us.cloud.langfuse.com` for the US region or your self-hosted URL
 (a self-hosted server must run Langfuse v4.59.0 or newer, which the pinned
@@ -74,7 +74,7 @@ Python SDK v5 requires).
 `LANGFUSE_TIMEOUT` (seconds) defaults to 30.
 
 Tracing is off unless both keys are set. When it is on, each traced message sends the prompt, the
-extracted webpage text or transcript, the generated summary, and the Telegram user ID to your
+extracted webpage text, transcript or subtitle text, the generated summary, and the Telegram user ID to your
 Langfuse project, where they are stored under that project's retention settings. If you run this bot
 for anyone other than yourself, treat that as processing their content on a third-party service — or
 point `LANGFUSE_BASE_URL` at a self-hosted instance.
