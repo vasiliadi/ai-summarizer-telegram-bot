@@ -59,6 +59,20 @@ def test_successful_document_flow(message_factory, mocker):
     )
 
 
+def test_handle_document_passes_srt_as_subrip(message_factory, mocker):
+    """Test an SRT file reaches the summarizer as SRT, not as the sender's MIME guess."""
+    msg = message_factory(content_type="document")
+    msg.document.file_name = "episode.srt"
+    msg.document.mime_type = "application/octet-stream"
+    handlers, fakes = _make_handlers(mocker)
+    user = mocker.MagicMock(summarizing_model=DEFAULT_MODEL_ID_FOR_SUMMARY)
+
+    handlers.handle_document(msg, user)
+
+    kwargs = fakes.summarizer.summarize_with_document.call_args.kwargs
+    assert kwargs["mime_type"] == "application/x-subrip"
+
+
 # Every media handler funnels its size check through the one _fetch_media guard,
 # so the four content types share a single test rather than one apiece.
 @pytest.mark.parametrize(

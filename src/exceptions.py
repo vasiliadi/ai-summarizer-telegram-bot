@@ -20,3 +20,7 @@ class PodcastAudioNotFoundError(ValueError):
 
 class TranscriptionError(Exception):
     """Exception raised when a transcription fails or returns invalid output."""
+
+
+class SubtitleError(ValueError):
+    """Exception raised when a subtitle file has nothing a model can summarize."""

@@ -16,7 +16,7 @@ gotcha, so readers do not search for it in the source.
 ## What it is
 
 A private Telegram bot that summarizes content — webpages, YouTube and podcast
-links (Castro, Overcast, Pocket Casts, Apple Podcasts), audio, voice, video, video notes, and documents — with an LLM, and
+links (Castro, Overcast, Pocket Casts, Apple Podcasts), audio, voice, video, video notes, documents and `.srt` subtitle files — with an LLM, and
 replies with the summary in the user's chosen language. Synchronous,
 polling-based (`bot.infinity_polling`); no webhooks, no async framework.
 
@@ -133,7 +133,7 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `config.py` | All third-party clients (by design — see Cross-cutting patterns) + the `MODEL_SPECS` registry, labels, defaults, limits, constants. Side-effectful import (Sentry, logging, env). |
 | `prompts.py` | `PROMPTS` (strategy templates) + `SYSTEM_INSTRUCTION` + `prompt_version` (short hash over both, for trace metadata). |
 | `domain.py` | `PrefixedText` + `format_prefixed_summary` — source-provenance prefixing. `SummarySettings` — the per-request settings every `Summarizer` entry point takes. |
-| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `is_public_url` (the SSRF check), the Pocket Casts URL and episode-list helpers, `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
+| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `is_public_url` (the SSRF check), the Pocket Casts URL and episode-list helpers, the SRT helpers (`is_srt_document`, `srt_to_text`), `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
 | `scripts/cron.py` | Modal serverless cron — clears the bot's per-user daily request-limit counters (`RPD`) in Valkey at midnight UTC, resetting every user's daily budget. |
 | `scripts/db.py` | Standalone bootstrap script — creates the `users` table via its own `Base`/engine (separate from `src/models.py`); runs `create_all` at import. |
 | `scripts/cloud_session_start.sh` | Claude Code SessionStart hook — in cloud sessions only, runs `uv sync --frozen` and installs pre-commit hooks; see *Cloud Sessions* in `uv-guide.md`. |
@@ -210,6 +210,32 @@ so it must stay a spec with `supports_files=True` (pinned by
 failover. Set the flag from a probe of the model, not from OpenRouter's catalog alone: see
 *Documents go to the model by `file_id`* for what a model without the modality does.
 
+#### Subtitle files are summarized as text
+
+An `.srt` document that decodes (UTF-8, or UTF-16 with a BOM) never reaches the Files API. `utils.is_srt_document` recognizes it by its
+file name or `application/x-subrip`, because Telegram passes the sender's MIME guess, and
+`handle_document` hands it on as `SRT_MIME_TYPE` whatever that guess was. `srt_to_text` drops
+cue numbers, timings and styling tags, keeps one cue per line, and the text goes to
+`summarize_text` with the user's own model (no failover), prefixed 🎙️. A cue line is not merged with the next, although
+Overcast splits sentences across cues: the model reads it fine. Decoding follows the Pocket
+Casts rule (BOM, then UTF-8, never lossily). A file that does not decode — typically a CP1251
+Russian or Ukrainian subtitle — is uploaded whole as `text/plain` and takes the document path
+above (failover included, no prefix), as any `.srt` labelled `text/plain` did before SRT
+support. Text holding a NUL counts as undecoded: it is BOM-less UTF-16, which decodes as
+UTF-8 without error. Guessing a legacy codepage instead is **rejected**: a wrong guess decodes
+without error into wrong text, and the model gets no signal. Cues are found line by line: text
+counts only after a full timing line (so a `-->` in dialogue survives, and a file with no
+timing line has no cue text), and a file without blank lines between cues still loses its
+numbers and timings. Only tag-shaped markup is stripped, so `x < 5` survives, and its pattern
+never spans another opener, which keeps a long run of unclosed tags linear. A file with no cue text, or with more than
+`SRT_MAX_CHARS` (500,000 characters, about ten hours of speech, ASSUMED to fit the registered
+models' context), raises `SubtitleError`, whose message `handle_message` sends as the reply. It is logged at
+WARNING and **not** passed to `capture_exception`: it is the user's file, not a fault to track.
+
+Overcast (from its 2026.12 release, observed 2026-12-11) exports its own transcript of an episode
+as such an SRT, so an Overcast episode can be summarized from it instead of the
+MAI-Transcribe-2.5 route its link takes.
+
 ## Source-provenance prefixes
 
 Summaries made from a transcript or a parsed webpage are prefixed with an emoji marking
@@ -220,7 +246,7 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 |--------|--------|
 | 📺 | YouTube transcript via `youtube_transcript_api` (primary) |
 | 📹 | YouTube transcript via yt-dlp (fallback) |
-| 🎙️ | The podcast's own transcript: scraped from a Castro episode page, or the file Pocket Casts lists for the episode |
+| 🎙️ | A ready-made transcript: scraped from a Castro episode page, the file Pocket Casts lists for the episode, or an `.srt` file sent as a document (e.g. an Overcast transcript export) |
 | 📝 | Audio transcription via MAI-Transcribe-2.5 on OpenRouter — audio, voice, video, video notes, Overcast and Apple Podcasts, and Castro, Pocket Casts or YouTube without a transcript |
 | 🌐 | Webpage via Exa |
 | 🕸️ | Webpage via Tavily (fallback) |
@@ -247,8 +273,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 - **Retries.** Network/model calls use `tenacity` `@retry`; persistent failure
   surfaces as `RetryError`, which `handle_message` maps to a user-facing
   "try again later" message. Other mapped errors: `LimitExceededError`,
-  `WebParseError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL,
-  as on Castro since its sale). All exceptions are sent to Sentry via `capture_exception`.
+  `WebParseError`, `SubtitleError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL,
+  as on Castro since its sale). All exceptions except `SubtitleError` (see *Subtitle files are summarized as text*) are sent to Sentry via `capture_exception`.
 - **A streamed download's timeout is not a total.** With `stream=True`, curl_cffi's `(connect, read)`
   tuple sets a connect limit plus a stall limit (no bytes for connect + read seconds), never a cap on
   the whole transfer. So `Downloader` retries `Timeout` like a connection error: it means a stuck
@@ -263,6 +289,15 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   Picking a proxy with `random.choice` inside a retried body is **rejected**: an independent random
   pick repeats the failed proxy. The rotation is per request, not module-global, because telebot
   workers run concurrently.
+- **Sentry events carry no summarized content.** By default the SDK attaches every frame's local
+  variables to an event, and a failure on a text path (a `RetryError` after a model error, say)
+  has frames holding the whole transcript, webpage text or subtitle — the `openai` SDK's own
+  frames too, nested in request objects (`body`, `options`). `config.py` therefore passes
+  `data_collection={"stack_frame_variables": False}`: events keep stack traces and source
+  lines, but no variable values. A name-based denylist is **rejected**: it filters top-level
+  names only, and a real request through the `openai` client still leaked the text through
+  nested fields. `test_sentry_event_carries_no_subtitle_text` pins this with a real client on
+  an HTTP 500, the SDK default as the control that does leak.
 - **Sentry log collection needs the integration listed.** sentry-sdk 3 no longer enables
   `LoggingIntegration` by default, so `config.py` passes `LoggingIntegration()` to `sentry_sdk.init`;
   without it stdlib `logging` records stop reaching Sentry Logs while error capture keeps working

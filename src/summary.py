@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 from functools import partial
+from pathlib import Path
 from textwrap import dedent
 from typing import TYPE_CHECKING, cast
 
@@ -18,9 +19,14 @@ from tenacity import (
     wait_fixed,
 )
 
-from config import DEFAULT_MODEL_ID_FOR_SUMMARY, MODEL_SPECS
+from config import (
+    DEFAULT_MODEL_ID_FOR_SUMMARY,
+    MODEL_SPECS,
+    SRT_MAX_CHARS,
+    SRT_MIME_TYPE,
+)
 from domain import format_prefixed_summary
-from exceptions import FetchTranscriptError
+from exceptions import FetchTranscriptError, SubtitleError
 from prompts import PROMPTS
 from utils import (
     PODCAST_KINDS,
@@ -29,6 +35,7 @@ from utils import (
     compress_audio,
     generate_temporary_name,
     proxy_rotation,
+    srt_to_text,
 )
 
 if TYPE_CHECKING:
@@ -81,10 +88,18 @@ class Summarizer:
     ) -> str:
         """Upload a local document to OpenRouter, summarize it, then delete the upload.
 
+        A model that takes no file is replaced by `DEFAULT_MODEL_ID_FOR_SUMMARY`.
         The caller owns `file` on disk, has already run the non-consuming quota
         pre-check, and carries the `@retry` this runs under — so this method must
         stay undecorated.
         """
+        if not MODEL_SPECS[settings.model].supports_files:
+            logger.warning(
+                "%s takes no uploaded file, summarizing this document with %s",
+                settings.model,
+                DEFAULT_MODEL_ID_FOR_SUMMARY,
+            )
+            settings = replace(settings, model=DEFAULT_MODEL_ID_FOR_SUMMARY)
         prompt = dedent(PROMPTS[settings.prompt_key]).strip()
         file_id = self._openrouter_files.upload(file=file, mime_type=mime_type)
         try:
@@ -169,8 +184,9 @@ class Summarizer:
         """Summarize document content by uploading it to OpenRouter's Files API.
 
         Audio documents take the transcription path instead, and so
-        carry the 📝 prefix. Any other document sent to a model that takes no
-        file is summarized by `DEFAULT_MODEL_ID_FOR_SUMMARY`.
+        carry the 📝 prefix; an SRT file is summarized as its cue text, with 🎙️.
+        Any other document sent to a model that takes no file is summarized by
+        `DEFAULT_MODEL_ID_FOR_SUMMARY`.
 
         Raises:
             RetryError: If the operation fails after all retry attempts —
@@ -192,13 +208,12 @@ class Summarizer:
                 )
             finally:
                 clean_up(file=data)
-        if not MODEL_SPECS[settings.model].supports_files:
-            logger.warning(
-                "%s takes no uploaded file, summarizing this document with %s",
-                settings.model,
-                DEFAULT_MODEL_ID_FOR_SUMMARY,
-            )
-            settings = replace(settings, model=DEFAULT_MODEL_ID_FOR_SUMMARY)
+        if mime_type == SRT_MIME_TYPE:
+            data = self._downloader.download_tg(file)
+            try:
+                return self._summarize_srt(data=data, settings=settings)
+            finally:
+                clean_up(file=data)
         data = self._downloader.download_tg(file)
         try:
             return self._summarize_uploaded_file(
@@ -208,6 +223,31 @@ class Summarizer:
             )
         finally:
             clean_up(file=data)
+
+    def _summarize_srt(self, data: str, settings: SummarySettings) -> str:
+        """Summarize an SRT file's cue text, or upload a file that is not UTF-8.
+
+        See architecture.md → *Subtitle files are summarized as text*.
+        """
+        try:
+            text = srt_to_text(Path(data).read_bytes())
+        except UnicodeDecodeError:
+            logger.warning("SRT file is not UTF-8, uploading it as text/plain")
+            return self._summarize_uploaded_file(
+                file=data,
+                mime_type="text/plain",
+                settings=settings,
+            )
+        if not text:
+            msg = "The subtitle file has no text."
+            raise SubtitleError(msg)
+        if len(text) > SRT_MAX_CHARS:
+            msg = "The subtitle file is too long to summarize."
+            raise SubtitleError(msg)
+        return format_prefixed_summary(
+            "🎙️",
+            self.summarize_text(text=text, settings=settings),
+        )
 
     def summarize(
         self,

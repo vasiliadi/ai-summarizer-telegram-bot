@@ -4,6 +4,7 @@ import sys
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import sentry_sdk
 import telebot
@@ -16,6 +17,9 @@ from openai import OpenAI
 from sentry_sdk.integrations.logging import LoggingIntegration
 from tavily import TavilyClient
 
+if TYPE_CHECKING:
+    from sentry_sdk._types import DataCollectionUserOptions
+
 if os.environ.get("ENV") != "PROD":
     from dotenv import load_dotenv
 
@@ -23,10 +27,13 @@ if os.environ.get("ENV") != "PROD":
 
 
 # Sentry.io config
-# See architecture.md → *Sentry log collection needs the integration listed*.
+# See architecture.md → *Sentry log collection needs the integration listed* and
+# *Sentry events carry no summarized content*.
+SENTRY_DATA_COLLECTION: DataCollectionUserOptions = {"stack_frame_variables": False}
 sentry_sdk.init(
     dsn=os.environ["SENTRY_DSN"],
     integrations=[LoggingIntegration()],
+    data_collection=SENTRY_DATA_COLLECTION,
 )
 
 # Logging
@@ -198,6 +205,12 @@ SUPPORTED_DOCUMENT_MIME_TYPES = (
     "text/csv",
     "audio/ogg",
 )
+
+# Telegram passes the sender's guess for a .srt file, so the extension decides too.
+SRT_MIME_TYPE = "application/x-subrip"
+# About ten hours of speech. See architecture.md →
+# *Subtitle files are summarized as text*.
+SRT_MAX_CHARS = 500_000
 
 
 # YouTube host allow-list for URL routing.

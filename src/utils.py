@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import ipaddress
 import itertools
 import logging
@@ -20,6 +21,7 @@ from config import (
     POCKETCASTS_SHARE_HOST,
     PROTECTED_FILES,
     PROXIES,
+    SRT_MIME_TYPE,
     YT_HOSTS,
 )
 
@@ -158,6 +160,61 @@ def is_public_url(url: str) -> bool:
     return bool(results) and all(
         ipaddress.ip_address(addr[4][0]).is_global for addr in results
     )
+
+
+def is_srt_document(file_name: str | None, mime_type: str | None) -> bool:
+    """Tell whether a Telegram document is an SRT subtitle file."""
+    return mime_type == SRT_MIME_TYPE or (
+        file_name is not None and file_name.lower().endswith(".srt")
+    )
+
+
+# Neither part may span another opener, which keeps unterminated markup linear.
+_SRT_MARKUP_RE = re.compile(r"</?[a-zA-Z][^<>]*>|\{\\[^{}]*\}")
+_SRT_TIMING_RE = re.compile(
+    r"\s*\d+:\d{2}:\d{2}[,.]\d+\s*-->\s*\d+:\d{2}:\d{2}[,.]\d+(?:\s+\w+:\S+)*\s*",
+)
+
+
+def srt_to_text(raw: bytes) -> str:
+    """Turn an SRT file into its cue text, one cue per line.
+
+    Decodes by BOM, then UTF-8, never lossily. See architecture.md →
+    *Subtitle files are summarized as text*.
+
+    Raises:
+        UnicodeDecodeError: If the file is not UTF-8, or holds a NUL (BOM-less UTF-16).
+
+    """
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        text = raw.decode("utf-16")
+    else:
+        text = raw.decode("utf-8-sig")
+    if "\x00" in text:
+        reason = "NUL in subtitle text"
+        raise UnicodeDecodeError("utf-8", raw, 0, len(raw), reason)  # noqa: EM101
+    lines = text.splitlines()
+    cues: list[str] = []
+    cue: list[str] = []
+    in_cue = False
+    for i, line in enumerate(lines):
+        is_timing = _SRT_TIMING_RE.fullmatch(line) is not None
+        is_index = (
+            line.strip().isdigit()
+            and i + 1 < len(lines)
+            and _SRT_TIMING_RE.fullmatch(lines[i + 1]) is not None
+        )
+        if is_timing or is_index or not line.strip():
+            if cue:
+                cues.append(" ".join(cue))
+                cue = []
+            in_cue = is_timing
+            continue
+        if in_cue and (clean := _SRT_MARKUP_RE.sub("", line).strip()):
+            cue.append(clean)
+    if cue:
+        cues.append(" ".join(cue))
+    return "\n".join(cues)
 
 
 def generate_temporary_name(ext: str = "") -> str:

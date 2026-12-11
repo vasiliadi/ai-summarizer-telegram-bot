@@ -1,3 +1,4 @@
+import json
 import logging
 from dataclasses import replace
 from textwrap import dedent
@@ -5,13 +6,20 @@ from types import SimpleNamespace
 
 import httpx2
 import pytest
-from openai import APIStatusError
+import sentry_sdk
+from openai import APIStatusError, OpenAI
 from telebot.types import File
 from tenacity import RetryError
 
-from config import DEFAULT_MODEL_ID_FOR_SUMMARY, ModelSpec
+from config import DEFAULT_MODEL_ID_FOR_SUMMARY, SENTRY_DATA_COLLECTION, ModelSpec
 from domain import PrefixedText, SummarySettings
-from exceptions import FetchTranscriptError, LimitExceededError, TranscriptionError
+from exceptions import (
+    FetchTranscriptError,
+    LimitExceededError,
+    SubtitleError,
+    TranscriptionError,
+)
+from llm import LLMClient
 from prompts import PROMPTS
 from summary import Summarizer
 
@@ -367,6 +375,108 @@ def test_summarize_with_document_routes_audio_document_to_transcription(mocker):
             mocker.call(file="voice.ogg"),
         ],
     )
+
+
+def test_summarize_with_document_summarizes_srt_as_text(mocker, tmp_path):
+    """Test an SRT file is summarized from its cue text, never uploaded.
+
+    The chosen model takes no file, so this also pins that the document failover
+    does not apply: the user's own model summarizes the text.
+    """
+    srt = tmp_path / "subs"
+    srt.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello there.\n")
+    summarizer, fakes = _make_summarizer(mocker)
+    fakes.downloader.download_tg.return_value = str(srt)
+    mock_summarize_text = mocker.patch.object(
+        summarizer,
+        "summarize_text",
+        return_value="- subtitle point",
+    )
+    mock_clean_up = mocker.patch("summary.clean_up")
+    settings = replace(SETTINGS, model="deepseek/deepseek-v4.1-flash")
+
+    result = summarizer.summarize_with_document(
+        file=mocker.MagicMock(),
+        mime_type="application/x-subrip",
+        settings=settings,
+    )
+
+    assert result == "🎙️\n\n- subtitle point"
+    mock_summarize_text.assert_called_once_with(
+        text="Hello there.",
+        settings=settings,
+    )
+    fakes.openrouter_files.upload.assert_not_called()
+    mock_clean_up.assert_called_once_with(file=str(srt))
+
+
+def test_summarize_with_document_uploads_an_srt_that_is_not_utf8(mocker, tmp_path):
+    """Test an SRT that does not decode goes to the Files API as plain text.
+
+    The chosen model takes no file, so the upload also takes the document failover.
+    """
+    srt = tmp_path / "subs"
+    srt.write_bytes("1\n00:00:01,000 --> 00:00:02,000\nCafé\n".encode("latin-1"))
+    summarizer, fakes = _make_summarizer(mocker)
+    fakes.downloader.download_tg.return_value = str(srt)
+    fakes.openrouter_files.upload.return_value = "or_file_123"
+    fakes.llm_client.run.return_value = "- document point"
+    mock_clean_up = mocker.patch("summary.clean_up")
+
+    result = summarizer.summarize_with_document(
+        file=mocker.MagicMock(),
+        mime_type="application/x-subrip",
+        settings=replace(SETTINGS, model="deepseek/deepseek-v4.1-flash"),
+    )
+
+    assert result == "- document point"
+    fakes.openrouter_files.upload.assert_called_once_with(
+        file=str(srt),
+        mime_type="text/plain",
+    )
+    assert fakes.llm_client.run.call_args.kwargs["model_id"] == (
+        DEFAULT_MODEL_ID_FOR_SUMMARY
+    )
+    fakes.openrouter_files.delete.assert_called_once_with("or_file_123")
+    mock_clean_up.assert_called_once_with(file=str(srt))
+
+
+def test_summarize_with_document_refuses_an_srt_without_text(mocker, tmp_path):
+    """Test an SRT with no cue text raises instead of summarizing the prompt alone."""
+    srt = tmp_path / "subs"
+    srt.write_text("1\n00:00:01,000 --> 00:00:02,000\n\n")
+    summarizer, fakes = _make_summarizer(mocker)
+    fakes.downloader.download_tg.return_value = str(srt)
+    mock_clean_up = mocker.patch("summary.clean_up")
+
+    with pytest.raises(SubtitleError, match="no text"):
+        summarizer.summarize_with_document(
+            file=mocker.MagicMock(),
+            mime_type="application/x-subrip",
+            settings=SETTINGS,
+        )
+
+    fakes.llm_client.run.assert_not_called()
+    mock_clean_up.assert_called_once_with(file=str(srt))
+
+
+def test_summarize_with_document_refuses_an_srt_over_the_cap(mocker, tmp_path):
+    """Test an SRT whose text exceeds SRT_MAX_CHARS raises before any model call."""
+    srt = tmp_path / "subs"
+    srt.write_text("1\n00:00:01,000 --> 00:00:02,000\nabcdef\n")
+    mocker.patch("summary.SRT_MAX_CHARS", 5)
+    summarizer, fakes = _make_summarizer(mocker)
+    fakes.downloader.download_tg.return_value = str(srt)
+    mocker.patch("summary.clean_up")
+
+    with pytest.raises(SubtitleError, match="too long"):
+        summarizer.summarize_with_document(
+            file=mocker.MagicMock(),
+            mime_type="application/x-subrip",
+            settings=SETTINGS,
+        )
+
+    fakes.llm_client.run.assert_not_called()
 
 
 def test_summarize_with_document_falls_back_when_model_takes_no_file(mocker, caplog):
@@ -845,3 +955,56 @@ def test_summarize_pocketcasts_without_transcript_falls_back_to_download(mocker)
         kind="pocketcasts",
     )
     assert mock_via_transcription.call_args.kwargs["data"] == "dl.mp3"
+
+
+@pytest.mark.parametrize(
+    ("data_collection", "leaks"),
+    [({}, True), (SENTRY_DATA_COLLECTION, False)],
+)
+def test_sentry_event_carries_no_subtitle_text(
+    mocker,
+    tmp_path,
+    data_collection,
+    leaks,
+):
+    """Test a failed SRT summary reaches Sentry without the subtitle in frame locals.
+
+    A real `openai` client fails with HTTP 500, so the SDK's own frames, whose
+    request objects hold the text, are captured too. The SDK default is the
+    control: it does attach the text, so the test can tell.
+    """
+    secret = "SECRET SUBTITLE LINE"
+    srt = tmp_path / "subs"
+    srt.write_text(f"1\n00:00:01,000 --> 00:00:02,000\n{secret}\n")
+    openai_client = OpenAI(
+        api_key="mock_openrouter_key",
+        base_url="https://openrouter.ai/api/v1",
+        max_retries=0,
+        http_client=httpx2.Client(
+            transport=httpx2.MockTransport(lambda _request: httpx2.Response(500)),
+        ),
+    )
+    summarizer, fakes = _make_summarizer(mocker)
+    summarizer._llm_client = LLMClient(openai_client)
+    fakes.downloader.download_tg.return_value = str(srt)
+    mocker.patch("summary.clean_up")
+    mocker.patch("tenacity.nap.time.sleep")
+    events = []
+    client = sentry_sdk.Client(
+        dsn="https://key@o0.ingest.sentry.io/0",
+        data_collection=data_collection,
+        before_send=lambda event, _hint: events.append(event),
+    )
+
+    with sentry_sdk.new_scope() as scope:
+        scope.set_client(client)
+        with pytest.raises(RetryError) as excinfo:
+            summarizer.summarize_with_document(
+                file=mocker.MagicMock(),
+                mime_type="application/x-subrip",
+                settings=SETTINGS,
+            )
+        scope.capture_exception(excinfo.value)
+
+    assert events
+    assert (secret in json.dumps(events, default=str)) is leaks

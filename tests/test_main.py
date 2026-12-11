@@ -5,7 +5,12 @@ import pytest
 from tenacity import RetryError
 
 import main as main_module
-from exceptions import LimitExceededError, PodcastAudioNotFoundError, WebParseError
+from exceptions import (
+    LimitExceededError,
+    PodcastAudioNotFoundError,
+    SubtitleError,
+    WebParseError,
+)
 from helpers import make_app
 from main import BotApp, build_app
 
@@ -249,6 +254,19 @@ def test_process_message_content_dispatches_allowed_document(message_factory, mo
     fakes.handlers.handle_document.assert_called_once_with(msg, user)
 
 
+def test_process_message_content_dispatches_srt_document(message_factory, mocker):
+    """Test an SRT file routes to handle_document whatever MIME type it carries."""
+    msg = message_factory(content_type="document")
+    msg.document.file_name = "episode.srt"
+    msg.document.mime_type = "application/octet-stream"
+    app, fakes = make_app(mocker)
+    user = mocker.MagicMock()
+
+    app.process_message_content(msg, user)
+
+    fakes.handlers.handle_document.assert_called_once_with(msg, user)
+
+
 def test_process_message_content_dispatches_video_note(message_factory, mocker):
     """Test video note messages route to handle_video_note."""
     msg = message_factory(content_type="video_note")
@@ -388,6 +406,24 @@ def test_handle_message_podcast_audio_not_found(message_factory, mocker):
         "Could not find the episode's audio. Check the link; the episode "
         "may be unavailable.",
     )
+
+
+def test_handle_message_subtitle_error(message_factory, mocker):
+    """Test a refused subtitle is explained and kept out of Sentry events."""
+    msg = message_factory(content_type="document")
+    app, fakes = make_app(mocker)
+    mock_capture = mocker.patch("main.capture_exception")
+    fakes.user_repo.select_user.return_value = mocker.MagicMock(approved=True)
+    mocker.patch.object(
+        app,
+        "process_message_content",
+        side_effect=SubtitleError("The subtitle file has no text."),
+    )
+
+    app.handle_message(msg)
+
+    fakes.bot.reply_to.assert_called_once_with(msg, "The subtitle file has no text.")
+    mock_capture.assert_not_called()
 
 
 def test_handle_message_unexpected_error(message_factory, mocker):

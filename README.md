@@ -64,9 +64,10 @@ LANGFUSE_BASE_URL=""
 `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are optional — set both to trace
 model calls to [Langfuse](https://langfuse.com); leave them unset to disable
 tracing. Only calls whose input is text (webpages and transcripts, including
-the transcript of an audio or video message) are traced: a document reaches the
-model as a file reference, which Langfuse would record as token usage with no
-readable content. `LANGFUSE_BASE_URL`
+the transcript of an audio or video message and the text of an `.srt` subtitle
+file that decodes as UTF-8, or as UTF-16 with a BOM) are traced: any other
+document, an `.srt` that fails to decode included, reaches the model as a file reference, which Langfuse would
+record as token usage with no readable content. `LANGFUSE_BASE_URL`
 defaults to Langfuse Cloud (EU); use
 `https://us.cloud.langfuse.com` for the US region or your self-hosted URL
 (a self-hosted server must run Langfuse v4.59.0 or newer, which the pinned
@@ -74,7 +75,7 @@ Python SDK v5 requires).
 `LANGFUSE_TIMEOUT` (seconds) defaults to 30.
 
 Tracing is off unless both keys are set. When it is on, each traced message sends the prompt, the
-extracted webpage text or transcript, the generated summary, and the Telegram user ID to your
+extracted webpage text, transcript or subtitle text, the generated summary, and the Telegram user ID to your
 Langfuse project, where they are stored under that project's retention settings. If you run this bot
 for anyone other than yourself, treat that as processing their content on a third-party service — or
 point `LANGFUSE_BASE_URL` at a self-hosted instance.
@@ -93,7 +94,7 @@ PROXY="https://user:password@proxy.com:1234,https://user:password@proxy.com:1235
 
 Don't forget to enable `RLS` if you use [Supabase x Postgres](https://supabase.com/database).
 
-After completing these steps, you are ready to send the bot links (webpages, YouTube, Castro, Overcast, Pocket Casts, Apple Podcasts), voice messages, audio, video, and documents, and receive a summary.
+After completing these steps, you are ready to send the bot links (webpages, YouTube, Castro, Overcast, Pocket Casts, Apple Podcasts), voice messages, audio, video, documents, and `.srt` subtitle files, and receive a summary.
 
 ## List of commands for BotFather
 
@@ -294,6 +295,11 @@ bot needs. What reaches the model depends on the content:
 
 - **Audio, voice, video, video notes, and podcast/YouTube audio** are transcribed by
   [MAI-Transcribe-2.5](https://openrouter.ai/microsoft/mai-transcribe-2.5) on OpenRouter first, then summarized by the model you chose (the 📝 prefix marks this).
+- **Subtitle files** (`.srt`, such as an Overcast transcript export) that decode as UTF-8, or as
+  UTF-16 with a BOM, are read as text, without their timings, and summarized by the model you
+  chose (the 🎙️ prefix marks this). An `.srt` that fails to decode (CP1251, UTF-16 without a
+  BOM) is handled like a plain-text document below instead: uploaded whole, timings included,
+  with no prefix.
 - **Documents** — PDF, RTF, CSV, plain text — are uploaded to OpenRouter's Files API, handed
   to the model you chose, and deleted afterwards. A model registered as unable to read files
   is replaced by the default model for that one message. Your saved model is not changed, and

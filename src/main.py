@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import signal
 from contextlib import suppress
 from textwrap import dedent
@@ -26,8 +27,13 @@ from config import (
     THINKING_LEVEL_LABELS_REVERSE,
 )
 from container import build_container
-from exceptions import LimitExceededError, PodcastAudioNotFoundError, WebParseError
-from utils import clean_up
+from exceptions import (
+    LimitExceededError,
+    PodcastAudioNotFoundError,
+    SubtitleError,
+    WebParseError,
+)
+from utils import clean_up, is_srt_document
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -40,6 +46,8 @@ if TYPE_CHECKING:
     from handlers import MessageHandlers
     from models import UsersOrm
     from services import QuotaManager, Tracer
+
+logger = logging.getLogger(__name__)
 
 
 class BotApp:
@@ -255,7 +263,13 @@ class BotApp:
         elif (
             message.content_type == "document"
             and message.document is not None
-            and message.document.mime_type in SUPPORTED_DOCUMENT_MIME_TYPES
+            and (
+                message.document.mime_type in SUPPORTED_DOCUMENT_MIME_TYPES
+                or is_srt_document(
+                    message.document.file_name,
+                    message.document.mime_type,
+                )
+            )
         ):
             self._handlers.handle_document(message, user)
         elif message.content_type == "video_note":
@@ -310,6 +324,11 @@ class BotApp:
                 message,
                 "Check provided URL, looks like the page is not available.",
             )
+        except SubtitleError as e:
+            # Not captured: its frames hold the subtitle text. See architecture.md →
+            # *Subtitle files are summarized as text*.
+            logger.warning("Subtitle file refused: %s", e)
+            self._bot.reply_to(message, str(e))
         except PodcastAudioNotFoundError as e:
             capture_exception(e)
             self._bot.reply_to(
