@@ -393,7 +393,7 @@ def test_summarize_with_document_summarizes_srt_as_text(mocker, tmp_path):
         settings=settings,
     )
 
-    assert result == "💬\n\n- subtitle point"
+    assert result == "🎙️\n\n- subtitle point"
     mock_summarize_text.assert_called_once_with(
         text="Hello there.",
         settings=settings,

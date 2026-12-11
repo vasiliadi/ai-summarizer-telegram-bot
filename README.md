@@ -295,7 +295,7 @@ bot needs. What reaches the model depends on the content:
 - **Audio, voice, video, video notes, and podcast/YouTube audio** are transcribed by
   [MAI-Transcribe-2.5](https://openrouter.ai/microsoft/mai-transcribe-2.5) on OpenRouter first, then summarized by the model you chose (the 📝 prefix marks this).
 - **Subtitle files** (`.srt`, such as an Overcast transcript export) are read as text, without
-  their timings, and summarized by the model you chose (the 💬 prefix marks this).
+  their timings, and summarized by the model you chose (the 🎙️ prefix marks this).
 - **Documents** — PDF, RTF, CSV, plain text — are uploaded to OpenRouter's Files API, handed
   to the model you chose, and deleted afterwards. A model registered as unable to read files
   is replaced by the default model for that one message. Your saved model is not changed, and

@@ -216,7 +216,7 @@ An `.srt` document never reaches the Files API. `utils.is_srt_document` recogniz
 file name or `application/x-subrip`, because Telegram passes the sender's MIME guess, and
 `handle_document` hands it on as `SRT_MIME_TYPE` whatever that guess was. `srt_to_text` drops
 cue numbers, timings and styling tags, keeps one cue per line, and the text goes to
-`summarize_text` with the user's own model (no failover), prefixed 💬. Stripping the timings
+`summarize_text` with the user's own model (no failover), prefixed 🎙️. Stripping the timings
 cut the Overcast export checked by a fifth. A cue line is not merged with the next, although
 Overcast splits sentences across cues: the model reads it fine. Decoding follows the Pocket
 Casts rule (BOM, then UTF-8, never lossily); a file that does not decode, or has no cue text,
@@ -236,9 +236,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 |--------|--------|
 | 📺 | YouTube transcript via `youtube_transcript_api` (primary) |
 | 📹 | YouTube transcript via yt-dlp (fallback) |
-| 🎙️ | The podcast's own transcript: scraped from a Castro episode page, or the file Pocket Casts lists for the episode |
+| 🎙️ | A ready-made transcript: scraped from a Castro episode page, the file Pocket Casts lists for the episode, or an `.srt` file sent as a document (e.g. an Overcast transcript export) |
 | 📝 | Audio transcription via MAI-Transcribe-2.5 on OpenRouter — audio, voice, video, video notes, Overcast and Apple Podcasts, and Castro, Pocket Casts or YouTube without a transcript |
-| 💬 | An `.srt` subtitle file sent as a document, e.g. an Overcast transcript export |
 | 🌐 | Webpage via Exa |
 | 🕸️ | Webpage via Tavily (fallback) |
 

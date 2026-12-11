@@ -171,7 +171,7 @@ class Summarizer:
         """Summarize document content by uploading it to OpenRouter's Files API.
 
         Audio documents take the transcription path instead, and so
-        carry the 📝 prefix; an SRT file is summarized as its cue text, with 💬.
+        carry the 📝 prefix; an SRT file is summarized as its cue text, with 🎙️.
         Any other document sent to a model that takes no file is summarized by
         `DEFAULT_MODEL_ID_FOR_SUMMARY`.
 
@@ -205,7 +205,7 @@ class Summarizer:
                 msg = "Subtitle file has no text"
                 raise ValueError(msg)
             return format_prefixed_summary(
-                "💬",
+                "🎙️",
                 self.summarize_text(text=text, settings=settings),
             )
         if not MODEL_SPECS[settings.model].supports_files:
