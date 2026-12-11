@@ -169,7 +169,7 @@ def is_srt_document(file_name: str | None, mime_type: str | None) -> bool:
     )
 
 
-_SRT_MARKUP_RE = re.compile(r"<[^>]*>|\{\\[^}]*\}")
+_SRT_MARKUP_RE = re.compile(r"</?[a-zA-Z][^>]*>|\{\\[^}]*\}")
 
 
 def srt_to_text(raw: bytes) -> str:
@@ -177,23 +177,34 @@ def srt_to_text(raw: bytes) -> str:
 
     Decodes by BOM, then UTF-8, never lossily. See architecture.md →
     *Subtitle files are summarized as text*.
+
+    Raises:
+        UnicodeDecodeError: If the file is not UTF-8, or holds a NUL (BOM-less UTF-16).
+
     """
     if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         text = raw.decode("utf-16")
     else:
         text = raw.decode("utf-8-sig")
-    cues = []
-    for block in re.split(r"\n\s*\n", text.replace("\r\n", "\n").strip()):
-        lines = block.splitlines()
-        if len(lines) > 1 and "-->" in lines[1]:
-            lines = lines[2:]
-        elif lines and "-->" in lines[0]:
-            lines = lines[1:]
-        cue = " ".join(
-            clean for line in lines if (clean := _SRT_MARKUP_RE.sub("", line).strip())
+    if "\x00" in text:
+        reason = "NUL in subtitle text"
+        raise UnicodeDecodeError("utf-8", raw, 0, len(raw), reason)  # noqa: EM101
+    lines = text.splitlines()
+    cues: list[str] = []
+    cue: list[str] = []
+    for i, line in enumerate(lines):
+        is_index = (
+            line.strip().isdigit() and i + 1 < len(lines) and "-->" in lines[i + 1]
         )
-        if cue:
-            cues.append(cue)
+        if not line.strip() or is_index or "-->" in line:
+            if cue:
+                cues.append(" ".join(cue))
+                cue = []
+            continue
+        if clean := _SRT_MARKUP_RE.sub("", line).strip():
+            cue.append(clean)
+    if cue:
+        cues.append(" ".join(cue))
     return "\n".join(cues)
 
 

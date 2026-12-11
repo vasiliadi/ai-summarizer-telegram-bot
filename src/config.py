@@ -201,6 +201,9 @@ SUPPORTED_DOCUMENT_MIME_TYPES = (
 
 # Telegram passes the sender's guess for a .srt file, so the extension decides too.
 SRT_MIME_TYPE = "application/x-subrip"
+# About ten hours of speech. See architecture.md →
+# *Subtitle files are summarized as text*.
+SRT_MAX_CHARS = 500_000
 
 
 # YouTube host allow-list for URL routing.

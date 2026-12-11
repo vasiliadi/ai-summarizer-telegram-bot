@@ -11,7 +11,12 @@ from tenacity import RetryError
 
 from config import DEFAULT_MODEL_ID_FOR_SUMMARY, ModelSpec
 from domain import PrefixedText, SummarySettings
-from exceptions import FetchTranscriptError, LimitExceededError, TranscriptionError
+from exceptions import (
+    FetchTranscriptError,
+    LimitExceededError,
+    SubtitleError,
+    TranscriptionError,
+)
 from prompts import PROMPTS
 from summary import Summarizer
 
@@ -441,7 +446,7 @@ def test_summarize_with_document_refuses_an_srt_without_text(mocker, tmp_path):
     fakes.downloader.download_tg.return_value = str(srt)
     mock_clean_up = mocker.patch("summary.clean_up")
 
-    with pytest.raises(ValueError, match="no text"):
+    with pytest.raises(SubtitleError, match="no text"):
         summarizer.summarize_with_document(
             file=mocker.MagicMock(),
             mime_type="application/x-subrip",
@@ -450,6 +455,25 @@ def test_summarize_with_document_refuses_an_srt_without_text(mocker, tmp_path):
 
     fakes.llm_client.run.assert_not_called()
     mock_clean_up.assert_called_once_with(file=str(srt))
+
+
+def test_summarize_with_document_refuses_an_srt_over_the_cap(mocker, tmp_path):
+    """Test an SRT whose text exceeds SRT_MAX_CHARS raises before any model call."""
+    srt = tmp_path / "subs"
+    srt.write_text("1\n00:00:01,000 --> 00:00:02,000\nabcdef\n")
+    mocker.patch("summary.SRT_MAX_CHARS", 5)
+    summarizer, fakes = _make_summarizer(mocker)
+    fakes.downloader.download_tg.return_value = str(srt)
+    mocker.patch("summary.clean_up")
+
+    with pytest.raises(SubtitleError, match="too long"):
+        summarizer.summarize_with_document(
+            file=mocker.MagicMock(),
+            mime_type="application/x-subrip",
+            settings=SETTINGS,
+        )
+
+    fakes.llm_client.run.assert_not_called()
 
 
 def test_summarize_with_document_falls_back_when_model_takes_no_file(mocker, caplog):

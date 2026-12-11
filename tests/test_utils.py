@@ -350,3 +350,27 @@ def test_srt_to_text_accepts_a_cue_without_a_number():
     raw = b"00:00:01,000 --> 00:00:02,000\nNo number here.\n"
 
     assert srt_to_text(raw) == "No number here."
+
+
+def test_srt_to_text_keeps_angle_brackets_that_are_not_tags():
+    """Test a comparison in the cue text survives the markup stripping."""
+    raw = b"1\n00:00:01,000 --> 00:00:02,000\nif x < 5 and y > 3 then\n"
+
+    assert srt_to_text(raw) == "if x < 5 and y > 3 then"
+
+
+def test_srt_to_text_splits_cues_without_blank_lines():
+    """Test numbers and timings are dropped when cues are not blank-separated."""
+    raw = (
+        b"1\n00:00:01,000 --> 00:00:02,000\nHi\n2\n00:00:03,000 --> 00:00:04,000\nBye\n"
+    )
+
+    assert srt_to_text(raw) == "Hi\nBye"
+
+
+def test_srt_to_text_refuses_utf16_without_a_bom():
+    """Test BOM-less UTF-16 raises instead of passing NUL-laced text on."""
+    raw = "1\n00:00:01,000 --> 00:00:02,000\nHi\n".encode("utf-16-le")
+
+    with pytest.raises(UnicodeDecodeError):
+        srt_to_text(raw)

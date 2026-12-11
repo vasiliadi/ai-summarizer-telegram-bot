@@ -5,7 +5,12 @@ import pytest
 from tenacity import RetryError
 
 import main as main_module
-from exceptions import LimitExceededError, PodcastAudioNotFoundError, WebParseError
+from exceptions import (
+    LimitExceededError,
+    PodcastAudioNotFoundError,
+    SubtitleError,
+    WebParseError,
+)
 from helpers import make_app
 from main import BotApp, build_app
 
@@ -401,6 +406,22 @@ def test_handle_message_podcast_audio_not_found(message_factory, mocker):
         "Could not find the episode's audio. Check the link; the episode "
         "may be unavailable.",
     )
+
+
+def test_handle_message_subtitle_error(message_factory, mocker):
+    """Test handle_message replies with the reason a subtitle file was refused."""
+    msg = message_factory(content_type="document")
+    app, fakes = make_app(mocker)
+    fakes.user_repo.select_user.return_value = mocker.MagicMock(approved=True)
+    mocker.patch.object(
+        app,
+        "process_message_content",
+        side_effect=SubtitleError("The subtitle file has no text."),
+    )
+
+    app.handle_message(msg)
+
+    fakes.bot.reply_to.assert_called_once_with(msg, "The subtitle file has no text.")
 
 
 def test_handle_message_unexpected_error(message_factory, mocker):

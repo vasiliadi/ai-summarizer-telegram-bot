@@ -26,7 +26,12 @@ from config import (
     THINKING_LEVEL_LABELS_REVERSE,
 )
 from container import build_container
-from exceptions import LimitExceededError, PodcastAudioNotFoundError, WebParseError
+from exceptions import (
+    LimitExceededError,
+    PodcastAudioNotFoundError,
+    SubtitleError,
+    WebParseError,
+)
 from utils import clean_up, is_srt_document
 
 if TYPE_CHECKING:
@@ -316,6 +321,9 @@ class BotApp:
                 message,
                 "Check provided URL, looks like the page is not available.",
             )
+        except SubtitleError as e:
+            capture_exception(e)
+            self._bot.reply_to(message, str(e))
         except PodcastAudioNotFoundError as e:
             capture_exception(e)
             self._bot.reply_to(

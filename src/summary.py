@@ -19,9 +19,14 @@ from tenacity import (
     wait_fixed,
 )
 
-from config import DEFAULT_MODEL_ID_FOR_SUMMARY, MODEL_SPECS, SRT_MIME_TYPE
+from config import (
+    DEFAULT_MODEL_ID_FOR_SUMMARY,
+    MODEL_SPECS,
+    SRT_MAX_CHARS,
+    SRT_MIME_TYPE,
+)
 from domain import format_prefixed_summary
-from exceptions import FetchTranscriptError
+from exceptions import FetchTranscriptError, SubtitleError
 from prompts import PROMPTS
 from utils import (
     PODCAST_KINDS,
@@ -234,8 +239,11 @@ class Summarizer:
                 settings=settings,
             )
         if not text:
-            msg = "Subtitle file has no text"
-            raise ValueError(msg)
+            msg = "The subtitle file has no text."
+            raise SubtitleError(msg)
+        if len(text) > SRT_MAX_CHARS:
+            msg = "The subtitle file is too long to summarize."
+            raise SubtitleError(msg)
         return format_prefixed_summary(
             "🎙️",
             self.summarize_text(text=text, settings=settings),
