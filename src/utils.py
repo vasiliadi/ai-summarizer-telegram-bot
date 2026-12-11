@@ -17,6 +17,7 @@ from config import (
     CASTRO_HOST,
     OVERCAST_HOST,
     POCKETCASTS_HOST,
+    POCKETCASTS_SHARE_HOST,
     PROTECTED_FILES,
     PROXIES,
     YT_HOSTS,
@@ -99,6 +100,20 @@ def _is_pocketcasts_episode_path(segments: list[str]) -> bool:
         and segments[0] == "podcast"
         and bool(_UUID_RE.fullmatch(segments[2]))
         and bool(_UUID_RE.fullmatch(segments[4]))
+    )
+
+
+def is_pocketcasts_share_link(url: str) -> bool:
+    """Return True for a `pca.st/episode/…` Pocket Casts share link."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    return (
+        parts.scheme == "https"
+        and host == POCKETCASTS_SHARE_HOST
+        and parts.path.startswith("/episode/")
     )
 
 

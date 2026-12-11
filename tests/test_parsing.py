@@ -222,6 +222,29 @@ def test_parse_url_propagates_non_retryable_exa_error(mocker):
     mock_tavily.extract.assert_not_called()
 
 
+def test_parse_skips_resolver_when_already_resolved(mocker):
+    """Test parse(resolve=False) hands the URL to the backends without resolving."""
+    mock_exa = mocker.MagicMock()
+    resolver = mocker.Mock()
+    detector = mocker.Mock()
+    detector.is_blocked.return_value = False
+    parser = WebParser(
+        ExaBackend(mock_exa),
+        TavilyBackend(mocker.MagicMock()),
+        resolver,
+        detector,
+    )
+    mock_exa.get_contents.return_value = mocker.Mock(
+        results=[mocker.Mock(text="Hi.")],
+    )
+
+    assert parser.parse("https://pca.st/episode/x", resolve=False).text == "Hi."
+    resolver.resolve.assert_not_called()
+    assert mock_exa.get_contents.call_args.kwargs["urls"] == [
+        "https://pca.st/episode/x",
+    ]
+
+
 def test_parse_resolves_url_before_extracting(mocker):
     """Test parse resolves the URL via the injected resolver before calling backends."""
     mock_exa = mocker.MagicMock()

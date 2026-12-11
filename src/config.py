@@ -205,6 +205,7 @@ YT_HOSTS = frozenset({"youtu.be", "youtube.com"})
 CASTRO_HOST = "castro.fm"
 OVERCAST_HOST = "overcast.fm"
 POCKETCASTS_HOST = "pocketcasts.com"
+POCKETCASTS_SHARE_HOST = "pca.st"
 APPLE_PODCASTS_HOST = "podcasts.apple.com"
 
 
