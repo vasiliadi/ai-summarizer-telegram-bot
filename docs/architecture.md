@@ -212,7 +212,7 @@ failover. Set the flag from a probe of the model, not from OpenRouter's catalog 
 
 #### Subtitle files are summarized as text
 
-A UTF-8 or UTF-16 `.srt` document never reaches the Files API. `utils.is_srt_document` recognizes it by its
+An `.srt` document that decodes (UTF-8, or UTF-16 with a BOM) never reaches the Files API. `utils.is_srt_document` recognizes it by its
 file name or `application/x-subrip`, because Telegram passes the sender's MIME guess, and
 `handle_document` hands it on as `SRT_MIME_TYPE` whatever that guess was. `srt_to_text` drops
 cue numbers, timings and styling tags, keeps one cue per line, and the text goes to
