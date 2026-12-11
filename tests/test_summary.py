@@ -369,6 +369,58 @@ def test_summarize_with_document_routes_audio_document_to_transcription(mocker):
     )
 
 
+def test_summarize_with_document_summarizes_srt_as_text(mocker, tmp_path):
+    """Test an SRT file is summarized from its cue text, never uploaded.
+
+    The chosen model takes no file, so this also pins that the document failover
+    does not apply: the user's own model summarizes the text.
+    """
+    srt = tmp_path / "subs"
+    srt.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello there.\n")
+    summarizer, fakes = _make_summarizer(mocker)
+    fakes.downloader.download_tg.return_value = str(srt)
+    mock_summarize_text = mocker.patch.object(
+        summarizer,
+        "summarize_text",
+        return_value="- subtitle point",
+    )
+    mock_clean_up = mocker.patch("summary.clean_up")
+    settings = replace(SETTINGS, model="deepseek/deepseek-v4.1-flash")
+
+    result = summarizer.summarize_with_document(
+        file=mocker.MagicMock(),
+        mime_type="application/x-subrip",
+        settings=settings,
+    )
+
+    assert result == "💬\n\n- subtitle point"
+    mock_summarize_text.assert_called_once_with(
+        text="Hello there.",
+        settings=settings,
+    )
+    fakes.openrouter_files.upload.assert_not_called()
+    mock_clean_up.assert_called_once_with(file=str(srt))
+
+
+def test_summarize_with_document_refuses_an_srt_without_text(mocker, tmp_path):
+    """Test an SRT with no cue text raises instead of summarizing the prompt alone."""
+    srt = tmp_path / "subs"
+    srt.write_text("1\n00:00:01,000 --> 00:00:02,000\n\n")
+    summarizer, fakes = _make_summarizer(mocker)
+    fakes.downloader.download_tg.return_value = str(srt)
+    mock_clean_up = mocker.patch("summary.clean_up")
+
+    with pytest.raises(ValueError, match="no text"):
+        summarizer.summarize_with_document(
+            file=mocker.MagicMock(),
+            mime_type="application/x-subrip",
+            settings=SETTINGS,
+        )
+
+    fakes.llm_client.run.assert_not_called()
+    mock_clean_up.assert_called_once_with(file=str(srt))
+
+
 def test_summarize_with_document_falls_back_when_model_takes_no_file(mocker, caplog):
     """Test a PDF on a model that takes no file is summarized by the default one.
 

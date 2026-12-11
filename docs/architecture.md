@@ -16,7 +16,7 @@ gotcha, so readers do not search for it in the source.
 ## What it is
 
 A private Telegram bot that summarizes content — webpages, YouTube and podcast
-links (Castro, Overcast, Pocket Casts, Apple Podcasts), audio, voice, video, video notes, and documents — with an LLM, and
+links (Castro, Overcast, Pocket Casts, Apple Podcasts), audio, voice, video, video notes, documents and `.srt` subtitle files — with an LLM, and
 replies with the summary in the user's chosen language. Synchronous,
 polling-based (`bot.infinity_polling`); no webhooks, no async framework.
 
@@ -133,7 +133,7 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `config.py` | All third-party clients (by design — see Cross-cutting patterns) + the `MODEL_SPECS` registry, labels, defaults, limits, constants. Side-effectful import (Sentry, logging, env). |
 | `prompts.py` | `PROMPTS` (strategy templates) + `SYSTEM_INSTRUCTION` + `prompt_version` (short hash over both, for trace metadata). |
 | `domain.py` | `PrefixedText` + `format_prefixed_summary` — source-provenance prefixing. `SummarySettings` — the per-request settings every `Summarizer` entry point takes. |
-| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `is_public_url` (the SSRF check), the Pocket Casts URL and episode-list helpers, `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
+| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `is_public_url` (the SSRF check), the Pocket Casts URL and episode-list helpers, the SRT helpers (`is_srt_document`, `srt_to_text`), `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
 | `scripts/cron.py` | Modal serverless cron — clears the bot's per-user daily request-limit counters (`RPD`) in Valkey at midnight UTC, resetting every user's daily budget. |
 | `scripts/db.py` | Standalone bootstrap script — creates the `users` table via its own `Base`/engine (separate from `src/models.py`); runs `create_all` at import. |
 | `scripts/cloud_session_start.sh` | Claude Code SessionStart hook — in cloud sessions only, runs `uv sync --frozen` and installs pre-commit hooks; see *Cloud Sessions* in `uv-guide.md`. |
@@ -210,6 +210,22 @@ so it must stay a spec with `supports_files=True` (pinned by
 failover. Set the flag from a probe of the model, not from OpenRouter's catalog alone: see
 *Documents go to the model by `file_id`* for what a model without the modality does.
 
+#### Subtitle files are summarized as text
+
+An `.srt` document never reaches the Files API. `utils.is_srt_document` recognizes it by its
+file name or `application/x-subrip`, because Telegram passes the sender's MIME guess, and
+`handle_document` hands it on as `SRT_MIME_TYPE` whatever that guess was. `srt_to_text` drops
+cue numbers, timings and styling tags, keeps one cue per line, and the text goes to
+`summarize_text` with the user's own model (no failover), prefixed 💬. Stripping the timings
+cut the Overcast export checked by a fifth. A cue line is not merged with the next, although
+Overcast splits sentences across cues: the model reads it fine. Decoding follows the Pocket
+Casts rule (BOM, then UTF-8, never lossily); a file that does not decode, or has no cue text,
+raises and is answered as an unexpected error, since there is no fallback to run.
+
+Overcast (from its 2026.12 release, observed 2026-12-11) exports its own transcript of an episode
+as such an SRT, so an Overcast episode can be summarized from it instead of the
+MAI-Transcribe-2.5 route its link takes.
+
 ## Source-provenance prefixes
 
 Summaries made from a transcript or a parsed webpage are prefixed with an emoji marking
@@ -222,6 +238,7 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 | 📹 | YouTube transcript via yt-dlp (fallback) |
 | 🎙️ | The podcast's own transcript: scraped from a Castro episode page, or the file Pocket Casts lists for the episode |
 | 📝 | Audio transcription via MAI-Transcribe-2.5 on OpenRouter — audio, voice, video, video notes, Overcast and Apple Podcasts, and Castro, Pocket Casts or YouTube without a transcript |
+| 💬 | An `.srt` subtitle file sent as a document, e.g. an Overcast transcript export |
 | 🌐 | Webpage via Exa |
 | 🕸️ | Webpage via Tavily (fallback) |
 

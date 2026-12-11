@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 from functools import partial
+from pathlib import Path
 from textwrap import dedent
 from typing import TYPE_CHECKING, cast
 
@@ -18,7 +19,7 @@ from tenacity import (
     wait_fixed,
 )
 
-from config import DEFAULT_MODEL_ID_FOR_SUMMARY, MODEL_SPECS
+from config import DEFAULT_MODEL_ID_FOR_SUMMARY, MODEL_SPECS, SRT_MIME_TYPE
 from domain import format_prefixed_summary
 from exceptions import FetchTranscriptError
 from prompts import PROMPTS
@@ -29,6 +30,7 @@ from utils import (
     compress_audio,
     generate_temporary_name,
     proxy_rotation,
+    srt_to_text,
 )
 
 if TYPE_CHECKING:
@@ -169,8 +171,9 @@ class Summarizer:
         """Summarize document content by uploading it to OpenRouter's Files API.
 
         Audio documents take the transcription path instead, and so
-        carry the 📝 prefix. Any other document sent to a model that takes no
-        file is summarized by `DEFAULT_MODEL_ID_FOR_SUMMARY`.
+        carry the 📝 prefix; an SRT file is summarized as its cue text, with 💬.
+        Any other document sent to a model that takes no file is summarized by
+        `DEFAULT_MODEL_ID_FOR_SUMMARY`.
 
         Raises:
             RetryError: If the operation fails after all retry attempts —
@@ -192,6 +195,19 @@ class Summarizer:
                 )
             finally:
                 clean_up(file=data)
+        if mime_type == SRT_MIME_TYPE:
+            data = self._downloader.download_tg(file)
+            try:
+                text = srt_to_text(Path(data).read_bytes())
+            finally:
+                clean_up(file=data)
+            if not text:
+                msg = "Subtitle file has no text"
+                raise ValueError(msg)
+            return format_prefixed_summary(
+                "💬",
+                self.summarize_text(text=text, settings=settings),
+            )
         if not MODEL_SPECS[settings.model].supports_files:
             logger.warning(
                 "%s takes no uploaded file, summarizing this document with %s",

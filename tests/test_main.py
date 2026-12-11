@@ -249,6 +249,19 @@ def test_process_message_content_dispatches_allowed_document(message_factory, mo
     fakes.handlers.handle_document.assert_called_once_with(msg, user)
 
 
+def test_process_message_content_dispatches_srt_document(message_factory, mocker):
+    """Test an SRT file routes to handle_document whatever MIME type it carries."""
+    msg = message_factory(content_type="document")
+    msg.document.file_name = "episode.srt"
+    msg.document.mime_type = "application/octet-stream"
+    app, fakes = make_app(mocker)
+    user = mocker.MagicMock()
+
+    app.process_message_content(msg, user)
+
+    fakes.handlers.handle_document.assert_called_once_with(msg, user)
+
+
 def test_process_message_content_dispatches_video_note(message_factory, mocker):
     """Test video note messages route to handle_video_note."""
     msg = message_factory(content_type="video_note")

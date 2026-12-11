@@ -199,6 +199,9 @@ SUPPORTED_DOCUMENT_MIME_TYPES = (
     "audio/ogg",
 )
 
+# Telegram passes the sender's guess for a .srt file, so the extension decides too.
+SRT_MIME_TYPE = "application/x-subrip"
+
 
 # YouTube host allow-list for URL routing.
 YT_HOSTS = frozenset({"youtu.be", "youtube.com"})

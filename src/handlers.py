@@ -3,9 +3,19 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from config import DEFAULT_MODEL_ID_FOR_SUMMARY, MODEL_SPECS, TG_MAX_FILE_SIZE
+from config import (
+    DEFAULT_MODEL_ID_FOR_SUMMARY,
+    MODEL_SPECS,
+    SRT_MIME_TYPE,
+    TG_MAX_FILE_SIZE,
+)
 from domain import SummarySettings, format_prefixed_summary
-from utils import MEDIA_KINDS, classify_url, is_pocketcasts_share_link
+from utils import (
+    MEDIA_KINDS,
+    classify_url,
+    is_pocketcasts_share_link,
+    is_srt_document,
+)
 
 if TYPE_CHECKING:
     import telebot
@@ -127,9 +137,14 @@ class MessageHandlers:
         data = self._fetch_media(message, document, "No document found.")
         if data is None or document is None:
             return
+        mime_type = (
+            SRT_MIME_TYPE
+            if is_srt_document(document.file_name, document.mime_type)
+            else document.mime_type or "application/octet-stream"
+        )
         answer = self._summarizer.summarize_with_document(
             file=data,
-            mime_type=document.mime_type or "application/octet-stream",
+            mime_type=mime_type,
             settings=self._settings(user),
         )
         self._messenger.send_answer(message, answer)

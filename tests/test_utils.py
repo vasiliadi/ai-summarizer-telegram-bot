@@ -10,8 +10,10 @@ from utils import (
     compress_audio,
     generate_temporary_name,
     is_pocketcasts_share_link,
+    is_srt_document,
     pocketcasts_episode,
     pocketcasts_uuids,
+    srt_to_text,
 )
 
 
@@ -260,3 +262,91 @@ def test_pocketcasts_uuids_are_lowercased():
 
     assert podcast_uuid == "40e2b0c0-3818-0134-eba6-0d50f522381b"
     assert pocketcasts_episode(feed, episode_uuid) == feed["podcast"]["episodes"][0]
+
+
+# Cues as Overcast exports them: a sentence can run across cues, and a cue's
+# timing can overlap the next one.
+_OVERCAST_SRT = """1
+00:00:00,360 --> 00:00:06,580
+This episode is brought to you by Social Media Marketing World.
+
+2
+00:00:06,580 --> 00:00:18,680
+Now, here's Jerry. It's great to be here. They're calling it Features on
+
+3
+00:00:18,680 --> 00:00:23,520
+Instagram.
+
+4
+00:00:23,520 --> 00:00:24,600
+I think that's a must.
+"""
+
+
+@pytest.mark.parametrize(
+    ("file_name", "mime_type", "expected"),
+    [
+        ("episode.srt", "application/octet-stream", True),
+        ("Episode.SRT", "text/plain", True),
+        ("episode.srt", None, True),
+        (None, "application/x-subrip", True),
+        ("episode.txt", "text/plain", False),
+        (None, None, False),
+    ],
+)
+def test_is_srt_document_checks_the_extension_or_the_mime_type(
+    file_name,
+    mime_type,
+    expected,
+):
+    """Test an SRT file is recognized by its extension, whatever MIME type it carries."""
+    assert is_srt_document(file_name, mime_type) is expected
+
+
+def test_srt_to_text_keeps_one_line_per_cue():
+    """Test cue numbers and timings are dropped and each cue becomes one line."""
+    assert srt_to_text(_OVERCAST_SRT.encode()) == (
+        "This episode is brought to you by Social Media Marketing World.\n"
+        "Now, here's Jerry. It's great to be here. They're calling it Features on\n"
+        "Instagram.\n"
+        "I think that's a must."
+    )
+
+
+def test_srt_to_text_joins_lines_and_strips_markup():
+    """Test a multi-line cue is joined and its styling tags are removed."""
+    raw = (
+        "1\r\n00:00:01,000 --> 00:00:02,000\r\n{\\an8}<i>First line</i>\r\n"
+        "second line\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\n"
+        '<font color="red">2</font>\r\n'
+    )
+
+    assert srt_to_text(raw.encode()) == "First line second line\n2"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "\ufeff1\n00:00:01,000 --> 00:00:02,000\nCafé\n".encode(),
+        "1\n00:00:01,000 --> 00:00:02,000\nCafé\n".encode("utf-16"),
+    ],
+)
+def test_srt_to_text_decodes_by_bom(raw):
+    """Test a UTF-8 BOM is dropped and a UTF-16 file is decoded by its BOM."""
+    assert srt_to_text(raw) == "Café"
+
+
+def test_srt_to_text_refuses_a_file_that_is_not_utf8():
+    """Test an undeclared legacy encoding raises instead of decoding lossily."""
+    raw = "1\n00:00:01,000 --> 00:00:02,000\nCafé\n".encode("latin-1")
+
+    with pytest.raises(UnicodeDecodeError):
+        srt_to_text(raw)
+
+
+def test_srt_to_text_accepts_a_cue_without_a_number():
+    """Test a cue that starts with its timing still drops the timing line."""
+    raw = b"00:00:01,000 --> 00:00:02,000\nNo number here.\n"
+
+    assert srt_to_text(raw) == "No number here."

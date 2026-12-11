@@ -27,7 +27,7 @@ from config import (
 )
 from container import build_container
 from exceptions import LimitExceededError, PodcastAudioNotFoundError, WebParseError
-from utils import clean_up
+from utils import clean_up, is_srt_document
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -255,7 +255,13 @@ class BotApp:
         elif (
             message.content_type == "document"
             and message.document is not None
-            and message.document.mime_type in SUPPORTED_DOCUMENT_MIME_TYPES
+            and (
+                message.document.mime_type in SUPPORTED_DOCUMENT_MIME_TYPES
+                or is_srt_document(
+                    message.document.file_name,
+                    message.document.mime_type,
+                )
+            )
         ):
             self._handlers.handle_document(message, user)
         elif message.content_type == "video_note":
