@@ -325,8 +325,9 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 - **Both Docker stages use uv-managed Python, so the pinned uv decides the patch.** `uv sync
   --managed-python` fails with `No interpreter found for Python …` until the pinned
   `ghcr.io/astral-sh/uv` is a release that knows the `.python-version` patch. CI gets Python from
-  uv too, with no `actions/setup-python`, and its `setup-uv` (`version: "latest-known"`) installs
-  only the uv its pinned release knows (see *CI Workflows* in `git-guide.md`). A
+  uv too, with no `actions/setup-python`, and its `setup-uv` (`version: "latest"`) installs the
+  newest uv, so CI can accept a patch before the Docker uv pin does (see *CI Workflows* in
+  `git-guide.md`). A
   `python:*-slim` image is no alternative for `migrate`: Docker Hub publishes a patch after uv
   can download it, so the two pins would race. `migrate` is therefore a bare Debian slim image: it
   installs Python into `/opt/python` like the bot, so a non-root user can run it. It has no system
@@ -334,7 +335,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   `modal` (gRPC and HTTP) verifies against `certifi`. A deploy step that needs the system store
   (stdlib `urllib`, a `DSN` with `sslrootcert=system`) must install `ca-certificates` first.
   `.github/renovate.json` exempts the uv image and `setup-uv` from the release-age gate and does
-  not auto-merge the `.python-version` PR: merge it with, or after, the uv pin. The uv image stays
+  not auto-merge the `.python-version` PR: merge it with, or after, the uv image pin — green CI
+  does not prove the Docker build can install the patch. The uv image stays
   on `latest`.
 - **Deploy steps run outside the image build.** A hosted Dockerfile builder may take build-time
   values only as `ARG`s (no `RUN --mount=type=secret`), which would store `DSN` and the Modal tokens
