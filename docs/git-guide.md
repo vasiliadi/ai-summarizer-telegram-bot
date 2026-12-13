@@ -94,12 +94,14 @@ newer one. Only the newest commit deploys, and only if its checks and deploy ste
 fail, the older commits it skipped stay undeployed until a fix lands. actionlint 1.7.12 flags `queue` as an unknown key; GitHub
 documents it, so don't remove it to satisfy the linter.
 
-Every workflow that runs uv (all but `sentry_release.yml`) pins `astral-sh/setup-uv` to `version: "latest-known"`,
-deliberately and unlike the uvx rule above. The project pins no uv version, so leaving `version`
-unset means `latest`. The action verifies a download only against the checksum table baked into
-the action release you pinned, and **silently skips verification** for a uv newer than that table
-— which `latest` usually is. `latest-known` resolves to the newest uv *inside* the table, so the
-checksum is always checked. Do not "upgrade" it to `latest`.
+Every workflow that runs uv (all but `sentry_release.yml`) sets `astral-sh/setup-uv` to
+`version: "latest"`, so CI installs the newest uv and can download a `.python-version` patch as soon
+as any uv release can. This is a deliberate trade: the action verifies a download only against the
+checksum table baked into the action release you pinned, and **silently skips verification** for a
+uv newer than that table — which `latest` often is. `latest-known` (the newest uv *inside* the
+table, always verified) was rejected because it holds CI on an older uv until a setup-uv release
+catches up, and every `.python-version` bump in that gap fails `uv sync` with `No interpreter found
+for Python …`.
 
 All of them also spell out `enable-cache: "auto"` (the default, written so the choice survives a change of
 default). `auto` skips the cache on `release`, tag-push, `pull_request_target`, and `workflow_run`
