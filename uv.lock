@@ -72,7 +72,7 @@ requires-dist = [
     { name = "limits", specifier = "==5.8.0" },
     { name = "openai", specifier = "==3.63.0" },
     { name = "psycopg2-binary", specifier = "==2.9.13" },
-    { name = "pytelegrambotapi", specifier = "==4.37.1" },
+    { name = "pytelegrambotapi", specifier = "==4.38.0" },
     { name = "redis", specifier = "==8.2.0" },
     { name = "requests", specifier = "==2.34.2" },
     { name = "sentry-sdk", specifier = "==3.0.2" },
@@ -1849,15 +1849,15 @@ wheels = [
 
 [[package]]
 name = "pytelegrambotapi"
-version = "4.37.1"
+version = "4.38.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/56/a1/a451e1907123d23c8d9d5d4bee1baf8fa151d48b29dab4cfe6570ba765da/pytelegrambotapi-4.37.1.tar.gz", hash = "sha256:349c06a4cce8f82d10cfc1bdc3395f750e19ea1413d445e944147d7736f58b59", size = 1434176, upload-time = "2026-10-17T13:14:14.619Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ba/2f/c9e1daad3b56f71c43c38b60de65edcc9424d8946f02291a2c451ad3f883/pytelegrambotapi-4.38.0.tar.gz", hash = "sha256:f32667d28113aab2fa16de67656242ce05a1dbf7a01eda0d55453bef9d2695e3", size = 1472202, upload-time = "2026-12-05T08:48:42.891Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8f/21/8b8962cde18def7cb2bff73b6aa53fa4790a8d6e42c893ee5515de53a7c3/pytelegrambotapi-4.37.1-py3-none-any.whl", hash = "sha256:6d1741c6a3b66c2fb8fbfb5b64cc9f06824408a5c7811d9fe3e5fadd51c37d15", size = 341874, upload-time = "2026-10-17T13:14:12.734Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/ee/fbbc280cc8bf7d363b2653c01f002c327b08ad61ee6b3d3650ece3633863/pytelegrambotapi-4.38.0-py3-none-any.whl", hash = "sha256:1841fb6a919ee71e60f6e60b96d65f3da492c7304bafad6afbeb90cf36e9c238", size = 362212, upload-time = "2026-12-05T08:48:41.327Z" },
 ]
 
 [[package]]
