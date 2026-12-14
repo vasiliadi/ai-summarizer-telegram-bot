@@ -239,7 +239,9 @@ class UrlResolver:
             return Resolution(url, interrupted=False)
         proxies = proxy_rotation()
         hops = [url]  # every URL that passed the guard, in order
-        for attempt in range(1, self._ATTEMPTS + 1):
+        attempt = 0
+        while True:  # each pass ends in a return or a retry; no exhausted-loop path
+            attempt += 1
             try:
                 return Resolution(
                     self._follow(url, hops, next(proxies) or None),
@@ -254,7 +256,7 @@ class UrlResolver:
                         self._ATTEMPTS,
                         exc_info=True,
                     )
-                    break
+                    return Resolution(self._resolved(url, hops[-1]), interrupted=True)
                 logger.warning(
                     "Redirect request for %s failed (attempt %d/%d), retrying: %s: %s",
                     url,
@@ -264,7 +266,6 @@ class UrlResolver:
                     e,
                 )
                 time.sleep(self._RETRY_DELAY)
-        return Resolution(self._resolved(url, hops[-1]), interrupted=True)
 
     @staticmethod
     def _retryable(error: Exception) -> bool:
