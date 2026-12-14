@@ -12,6 +12,14 @@ class PrefixedText:
 
 
 @dataclass(frozen=True)
+class Resolution:
+    """Where a redirect chain led, and whether a request error cut it short."""
+
+    url: str
+    interrupted: bool
+
+
+@dataclass(frozen=True)
 class SummarySettings:
     """One request's summarization settings, read from the user's record."""
 

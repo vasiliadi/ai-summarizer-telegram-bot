@@ -113,7 +113,7 @@ def is_pocketcasts_share_link(url: str) -> bool:
         return False
     host = (parts.hostname or "").lower().removeprefix("www.")
     return (
-        parts.scheme == "https"
+        parts.scheme in ("http", "https")
         and host == POCKETCASTS_SHARE_HOST
         and parts.path.startswith("/episode/")
     )

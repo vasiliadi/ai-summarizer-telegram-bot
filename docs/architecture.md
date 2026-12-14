@@ -150,11 +150,10 @@ Telegram update
     audio / voice / video / video_note ► summarize(File)
     document ────────────────────► summarize_with_document(File, mime)
     text (treated as URL) ─┬─ pca.st share link: quota pre-check → UrlResolver
-                           ▼
+                           ▼                    (not an episode URL ► error reply)
                       classify_url ──┬─ MEDIA_KINDS ► summarize(url)
                                      └─ "web"  ► WebParser.parse → summarize_text
-                                                 (UrlResolver → Exa → Tavily; a share
-                                                  link is not resolved twice)
+                                                 (UrlResolver → Exa → Tavily)
 ```
 
 ### Summarizer input branching (`summary.py:summarize`)
@@ -407,10 +406,14 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     both ids checked as UUIDs). A share link (`pca.st/episode/<episode uuid>`) carries no
     podcast UUID, so `handle_url` expands it with `UrlResolver` before `classify_url`: it
     redirects (302, observed 2026-12-10) to the full episode URL. The quota pre-check runs
-    before that request. The link is classified by whatever `resolve` returns: an error on a
-    later hop keeps the last hop that passed the guard, which can already be the episode URL. If
-    it returns the share link itself (first request failed, a blocked hop, the redirect cap), the
-    link stays "web" and `WebParser.parse(resolve=False)` skips a second, identical lookup.
+    before that request. Unless `UrlResolver.resolution` returns a "pocketcasts" episode URL,
+    `handle_url` raises `ShareLinkResolveError`. If a request error cut the chain short
+    (`Resolution.interrupted`, after the retries) the user is asked to try again, whichever hop
+    it stopped at; otherwise (a removed episode redirects to its show page, a blocked hop, the
+    redirect cap) the reply says the link does not lead to an episode. The exception message
+    carries no URL: it reaches Sentry, and a URL can hold a token. An `http://` share link is handled the same way. Falling back to "web" is **rejected**: the share page holds
+    only the show notes, and their summary passed for one of the episode (seen in 2026-12, when
+    a proxy dropped the TLS handshake).
     Other `pca.st` links are plain "web" links, resolved by `WebParser.parse` as usual.
     `podcast-api.pocketcasts.com/podcast/full/<podcast uuid>` redirects to a gzipped JSON
     file listing **every** episode of the podcast, each with its
@@ -460,9 +463,15 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   passed on instead. Letting curl follow the
   chain is **rejected**: it requests every hop before the final URL can be checked. The check
   resolves DNS locally while the request goes through the proxy, so it does not cover DNS
-  rebinding or the proxy's own network. It is best-effort, with no retry: a request that fails
-  logs a warning and passes on the last hop that passed the check, and a chain longer than
-  `_MAX_REQUESTS` requests passes on the original URL.
+  rebinding or the proxy's own network. A dropped connection or a proxy error (curl_cffi
+  `ConnectionError`/`ProxyError`, not a timeout) is retried from the same hop on a new session
+  through the next proxy of `proxy_rotation()`, after `_RETRY_DELAY` (1 s), up to `_ATTEMPTS`
+  (3) attempts in all: a proxy that drops the TLS handshake is the usual cause. The proxy only
+  changes when two or more are configured. Timeouts are not retried, so a dead site still costs
+  one `_TIMEOUT` before Exa is tried. Any other error, or the last attempt, logs a warning with
+  the traceback and passes on the last hop that passed the check; a chain longer than
+  `_MAX_REQUESTS` requests passes on the original URL. Failed requests do not count toward
+  that cap.
 - **Exa returns the whole page as plain text.** `ExaBackend` requests
   `text={"verbosity": "compact"}`: no `max_characters` cap and no `include_html_tags`, so the
   summary sees the full article, as with Tavily. A cap cut long articles mid-sentence, and HTML

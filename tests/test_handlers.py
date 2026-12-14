@@ -5,8 +5,8 @@ import pytest
 from telebot import types
 
 from config import DEFAULT_MODEL_ID_FOR_SUMMARY
-from domain import PrefixedText
-from exceptions import LimitExceededError, WebParseError
+from domain import PrefixedText, Resolution
+from exceptions import LimitExceededError, ShareLinkResolveError, WebParseError
 from handlers import MessageHandlers
 
 # ---------------------------------------------------------------------------
@@ -203,11 +203,11 @@ def test_handle_url_pocketcasts_share_link_is_expanded(message_factory, mocker):
     )
     msg = message_factory(content_type="text", text=url)
     handlers, fakes = _make_handlers(mocker)
-    fakes.url_resolver.resolve.return_value = full
+    fakes.url_resolver.resolution.return_value = Resolution(full, interrupted=False)
 
     handlers.handle_url(msg, mocker.MagicMock(), url)
 
-    fakes.url_resolver.resolve.assert_called_once_with(url)
+    fakes.url_resolver.resolution.assert_called_once_with(url)
     assert fakes.summarizer.summarize.call_args.kwargs["data"] == full
 
 
@@ -221,26 +221,45 @@ def test_handle_url_share_link_checks_quota_before_resolving(message_factory, mo
     with pytest.raises(LimitExceededError):
         handlers.handle_url(msg, mocker.MagicMock(), url)
 
-    fakes.url_resolver.resolve.assert_not_called()
+    fakes.url_resolver.resolution.assert_not_called()
 
 
-def test_handle_url_unresolved_share_link_is_parsed_without_resolving_again(
+@pytest.mark.parametrize(
+    ("resolved", "interrupted"),
+    [
+        ("https://pca.st/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a", True),
+        ("https://pca.st/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a", False),
+        ("https://pocketcasts.com/podcast/show/7c6de350", True),
+        ("https://pocketcasts.com/podcast/show/7c6de350", False),
+    ],
+    ids=[
+        "request-error-at-start",
+        "blocked-or-redirect-cap",
+        "request-error-mid-chain",
+        "not-an-episode",
+    ],
+)
+def test_handle_url_share_link_not_expanded_to_episode_raises(
     message_factory,
     mocker,
+    resolved,
+    interrupted,
 ):
-    """Test a share link whose redirect fails goes to the web path, resolved once."""
+    """Test a share link that does not reach an episode URL is never parsed as web."""
     url = "https://pca.st/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a"
     msg = message_factory(content_type="text", text=url)
     handlers, fakes = _make_handlers(mocker)
-    fakes.url_resolver.resolve.return_value = url
-    fakes.web_parser.parse.return_value = PrefixedText(text="Page.", prefix="🌐")
-    fakes.summarizer.summarize_text.return_value = "Summary."
+    fakes.url_resolver.resolution.return_value = Resolution(resolved, interrupted)
 
-    handlers.handle_url(msg, mocker.MagicMock(), url)
+    with pytest.raises(ShareLinkResolveError) as exc:
+        handlers.handle_url(msg, mocker.MagicMock(), url)
 
-    fakes.web_parser.parse.assert_called_once_with(url, resolve=False)
-    fakes.quota_manager.check_quota.assert_called_once()
+    # Only a request error is worth retrying; the URL stays out of the message.
+    assert exc.value.transient is interrupted
+    assert "http" not in str(exc.value)
+    fakes.web_parser.parse.assert_not_called()
     fakes.summarizer.summarize.assert_not_called()
+    fakes.summarizer.summarize_text.assert_not_called()
 
 
 def test_handle_url_skips_resolver_for_other_links(message_factory, mocker):
@@ -251,7 +270,7 @@ def test_handle_url_skips_resolver_for_other_links(message_factory, mocker):
 
     handlers.handle_url(msg, mocker.MagicMock(), url)
 
-    fakes.url_resolver.resolve.assert_not_called()
+    fakes.url_resolver.resolution.assert_not_called()
 
 
 def test_handle_url_other_http_pattern(message_factory, mocker):
@@ -268,7 +287,7 @@ def test_handle_url_other_http_pattern(message_factory, mocker):
 
     handlers.handle_url(msg, user, url)
 
-    fakes.web_parser.parse.assert_called_once_with(url, resolve=True)
+    fakes.web_parser.parse.assert_called_once_with(url)
     assert (
         fakes.summarizer.summarize_text.call_args.kwargs["text"]
         == "Parsed page content."

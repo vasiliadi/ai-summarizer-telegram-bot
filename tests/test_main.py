@@ -8,6 +8,7 @@ import main as main_module
 from exceptions import (
     LimitExceededError,
     PodcastAudioNotFoundError,
+    ShareLinkResolveError,
     SubtitleError,
     WebParseError,
 )
@@ -406,6 +407,35 @@ def test_handle_message_podcast_audio_not_found(message_factory, mocker):
         "Could not find the episode's audio. Check the link; the episode "
         "may be unavailable.",
     )
+
+
+@pytest.mark.parametrize(
+    ("transient", "reply"),
+    [
+        (True, "Could not open the Pocket Casts link. Please try again."),
+        (False, "The Pocket Casts link does not lead to an episode."),
+    ],
+)
+def test_handle_message_share_link_resolve_error(
+    message_factory,
+    mocker,
+    transient,
+    reply,
+):
+    """Test a share link that did not expand asks to retry only when it may help."""
+    url = "https://pca.st/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a"
+    msg = message_factory(content_type="text", text=url)
+    app, fakes = make_app(mocker)
+    fakes.user_repo.select_user.return_value = mocker.MagicMock(approved=True)
+    mocker.patch.object(
+        app,
+        "process_message_content",
+        side_effect=ShareLinkResolveError("did not expand", transient=transient),
+    )
+
+    app.handle_message(msg)
+
+    fakes.bot.reply_to.assert_called_once_with(msg, reply)
 
 
 def test_handle_message_subtitle_error(message_factory, mocker):

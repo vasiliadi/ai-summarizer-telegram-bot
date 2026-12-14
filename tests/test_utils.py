@@ -84,14 +84,14 @@ def test_classify_url_podcast_services(url, kind):
     [
         ("https://pca.st/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a", True),
         ("https://WWW.PCA.ST/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a", True),
-        ("http://pca.st/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a", False),
+        ("http://pca.st/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a", True),
         ("https://pca.st/podcast/7c6de350-c538-012f-7d91-723c91aeae46", False),
         ("https://castro.fm/episode/123", False),
         ("https://[", False),
     ],
 )
 def test_is_pocketcasts_share_link(url, expected):
-    """Test only https pca.st episode links count as Pocket Casts share links."""
+    """Test only http(s) pca.st episode links count as Pocket Casts share links."""
     assert is_pocketcasts_share_link(url) is expected
 
 

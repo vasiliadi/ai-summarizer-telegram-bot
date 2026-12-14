@@ -30,6 +30,7 @@ from container import build_container
 from exceptions import (
     LimitExceededError,
     PodcastAudioNotFoundError,
+    ShareLinkResolveError,
     SubtitleError,
     WebParseError,
 )
@@ -335,6 +336,14 @@ class BotApp:
                 message,
                 "Could not find the episode's audio. Check the link; the episode "
                 "may be unavailable.",
+            )
+        except ShareLinkResolveError as e:
+            capture_exception(e)
+            self._bot.reply_to(
+                message,
+                "Could not open the Pocket Casts link. Please try again."
+                if e.transient
+                else "The Pocket Casts link does not lead to an episode.",
             )
         except RetryError as e:
             capture_exception(e)

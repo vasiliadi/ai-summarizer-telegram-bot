@@ -10,6 +10,7 @@ from config import (
     TG_MAX_FILE_SIZE,
 )
 from domain import SummarySettings, format_prefixed_summary
+from exceptions import ShareLinkResolveError
 from utils import (
     MEDIA_KINDS,
     classify_url,
@@ -160,11 +161,19 @@ class MessageHandlers:
     def handle_url(self, message: Message, user: UsersOrm, url: str) -> None:
         """Handle URL processing."""
         # A share link lacks the podcast uuid; the episode URL it redirects to has both.
-        resolved = is_pocketcasts_share_link(url)
-        if resolved:
+        share_link = is_pocketcasts_share_link(url)
+        interrupted = False
+        if share_link:
             self._check_quota(user)
-            url = self._url_resolver.resolve(url)
+            resolution = self._url_resolver.resolution(url)
+            url, interrupted = resolution.url, resolution.interrupted
         kind = classify_url(url)
+        if share_link and kind != "pocketcasts":
+            # Its page holds only the show notes: parsing it would pass a summary of
+            # the notes off as one of the episode. See architecture.md → *Podcast
+            # pages give the audio URL*. No URL in the message: it reaches Sentry.
+            msg = "Pocket Casts share link did not expand to an episode URL"
+            raise ShareLinkResolveError(msg, transient=interrupted)
         if kind in MEDIA_KINDS:
             answer = self._summarizer.summarize(
                 data=url,
@@ -172,9 +181,8 @@ class MessageHandlers:
             )
             self._messenger.send_answer(message, answer)
         elif kind == "web":
-            if not resolved:
-                self._check_quota(user)
-            parsed = self._web_parser.parse(url, resolve=not resolved)
+            self._check_quota(user)
+            parsed = self._web_parser.parse(url)
             answer = format_prefixed_summary(
                 parsed.prefix,
                 self._summarizer.summarize_text(

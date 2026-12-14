@@ -10,6 +10,15 @@ class TranscriptDownloadError(Exception):
     """Exception raised when yt-dlp transiently fails to fetch subtitles."""
 
 
+class ShareLinkResolveError(Exception):
+    """Exception raised when a Pocket Casts share link does not expand to an episode."""
+
+    def __init__(self, msg: str, *, transient: bool) -> None:
+        """Store whether sending the link again may succeed."""
+        super().__init__(msg)
+        self.transient = transient
+
+
 class FetchTranscriptError(Exception):
     """Exception raised when transcript retrieval fails via all backends."""
 
