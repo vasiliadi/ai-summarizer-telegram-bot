@@ -228,10 +228,7 @@ class UrlResolver:
     def resolution(self, url: str) -> Resolution:
         """Follow redirects and say whether a request error cut the chain short.
 
-        Follows the chain one hop at a time and checks each target with
-        `is_public_url` before requesting it. A dropped connection is retried from
-        the same hop through the next proxy, up to `_ATTEMPTS` times. See
-        architecture.md → *Redirects are resolved before parsing, behind an SSRF
+        See architecture.md → *Redirects are resolved before parsing, behind an SSRF
         guard*.
         """
         if not is_public_url(url):

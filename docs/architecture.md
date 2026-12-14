@@ -410,8 +410,10 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     `handle_url` raises `ShareLinkResolveError`. If a request error cut the chain short
     (`Resolution.interrupted`, after the retries) the user is asked to try again, whichever hop
     it stopped at; otherwise (a removed episode redirects to its show page, a blocked hop, the
-    redirect cap) the reply says the link does not lead to an episode. The exception message
-    carries no URL: it reaches Sentry, and a URL can hold a token. An `http://` share link is handled the same way. Falling back to "web" is **rejected**: the share page holds
+    redirect cap) the reply says the link does not lead to an episode. It is an expected
+    refusal, so `handle_message` logs it as a warning and does not capture it in Sentry: the
+    resolver's URL-bearing log lines would ride along as breadcrumbs, and a URL can hold a token.
+    Its message carries no URL either. An `http://` share link is handled the same way. Falling back to "web" is **rejected**: the share page holds
     only the show notes, and their summary passed for one of the episode (seen in 2026-12, when
     a proxy dropped the TLS handshake).
     Other `pca.st` links are plain "web" links, resolved by `WebParser.parse` as usual.

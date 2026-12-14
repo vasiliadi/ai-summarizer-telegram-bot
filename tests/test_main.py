@@ -426,6 +426,7 @@ def test_handle_message_share_link_resolve_error(
     url = "https://pca.st/episode/6dddea50-b3f6-4813-a96e-2ce9c67b3c8a"
     msg = message_factory(content_type="text", text=url)
     app, fakes = make_app(mocker)
+    mock_capture = mocker.patch("main.capture_exception")
     fakes.user_repo.select_user.return_value = mocker.MagicMock(approved=True)
     mocker.patch.object(
         app,
@@ -436,6 +437,7 @@ def test_handle_message_share_link_resolve_error(
     app.handle_message(msg)
 
     fakes.bot.reply_to.assert_called_once_with(msg, reply)
+    mock_capture.assert_not_called()
 
 
 def test_handle_message_subtitle_error(message_factory, mocker):

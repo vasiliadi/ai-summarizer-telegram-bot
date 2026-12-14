@@ -338,7 +338,9 @@ class BotApp:
                 "may be unavailable.",
             )
         except ShareLinkResolveError as e:
-            capture_exception(e)
+            # Not captured: an expected refusal. See architecture.md → *Podcast pages
+            # give the audio URL*.
+            logger.warning("Share link refused: %s", e)
             self._bot.reply_to(
                 message,
                 "Could not open the Pocket Casts link. Please try again."

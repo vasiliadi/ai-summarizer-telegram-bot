@@ -169,9 +169,7 @@ class MessageHandlers:
             url, interrupted = resolution.url, resolution.interrupted
         kind = classify_url(url)
         if share_link and kind != "pocketcasts":
-            # Its page holds only the show notes: parsing it would pass a summary of
-            # the notes off as one of the episode. See architecture.md → *Podcast
-            # pages give the audio URL*. No URL in the message: it reaches Sentry.
+            # See architecture.md → *Podcast pages give the audio URL*.
             msg = "Pocket Casts share link did not expand to an episode URL"
             raise ShareLinkResolveError(msg, transient=interrupted)
         if kind in MEDIA_KINDS:
