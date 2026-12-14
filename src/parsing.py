@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import logging
+import time
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, ClassVar, cast
 from urllib.parse import urljoin
 
 from curl_cffi import requests
+from curl_cffi.requests.exceptions import ConnectionError as CurlConnectionError
+from curl_cffi.requests.exceptions import ProxyError, Timeout
 from curl_cffi.requests.utils import requote_uri
 from tavily.errors import TimeoutError as TavilyTimeoutError
 from tenacity import (
@@ -23,7 +26,7 @@ from config import (
     OPENROUTER_APP_URL,
     OPENROUTER_DECISIONS_URL,
 )
-from domain import PrefixedText
+from domain import PrefixedText, Resolution
 from exceptions import WebParseError
 from utils import is_public_url, proxy_rotation
 
@@ -211,42 +214,90 @@ class UrlResolver:
 
     _TIMEOUT: ClassVar[int] = 10
     _MAX_REQUESTS: ClassVar[int] = 10
+    _ATTEMPTS: ClassVar[int] = 3
+    _RETRY_DELAY: ClassVar[float] = 1.0
     _REDIRECT_CODES: ClassVar[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
 
     def resolve(self, url: str) -> str:
         """Return the final URL after following redirects; the original on failure.
 
-        Follows the chain one hop at a time and checks each target with
-        `is_public_url` before requesting it. See architecture.md → *Redirects are
-        resolved before parsing, behind an SSRF guard*.
+        See `resolution`.
+        """
+        return self.resolution(url).url
+
+    def resolution(self, url: str) -> Resolution:
+        """Follow redirects and say whether a request error cut the chain short.
+
+        See architecture.md → *Redirects are resolved before parsing, behind an SSRF
+        guard*.
         """
         if not is_public_url(url):
             logger.warning("Blocked non-public URL: %s", url)
-            return url
-        proxy = next(proxy_rotation()) or None
-        resolved = url
-        try:
-            with requests.Session() as session:
-                for _ in range(self._MAX_REQUESTS):
-                    target = self._redirect_target(session, resolved, proxy)
-                    if target is None:
-                        break
-                    if not is_public_url(target):
-                        logger.warning(
-                            "Blocked redirect to non-public host: %s -> %s",
-                            url,
-                            target,
-                        )
-                        return url
-                    resolved = target
-                else:
-                    logger.warning("Too many redirects for %s", url)
+            return Resolution(url, interrupted=False)
+        proxies = proxy_rotation()
+        hops = [url]  # every URL that passed the guard, in order
+        attempt = 0
+        while True:  # each pass ends in a return or a retry; no exhausted-loop path
+            attempt += 1
+            try:
+                return Resolution(
+                    self._follow(url, hops, next(proxies) or None),
+                    interrupted=False,
+                )
+            except Exception as e:  # best-effort: keep the last hop that passed
+                if not self._retryable(e) or attempt == self._ATTEMPTS:
+                    logger.warning(
+                        "Could not resolve redirects for %s (attempt %d/%d)",
+                        url,
+                        attempt,
+                        self._ATTEMPTS,
+                        exc_info=True,
+                    )
+                    return Resolution(self._resolved(url, hops[-1]), interrupted=True)
+                logger.warning(
+                    "Redirect request for %s failed (attempt %d/%d), retrying: %s: %s",
+                    url,
+                    attempt,
+                    self._ATTEMPTS,
+                    type(e).__name__,
+                    e,
+                )
+                time.sleep(self._RETRY_DELAY)
+
+    @staticmethod
+    def _retryable(error: Exception) -> bool:
+        """Return True for a dropped connection or proxy failure, never a timeout."""
+        return isinstance(
+            error,
+            (CurlConnectionError, ProxyError),
+        ) and not isinstance(error, Timeout)
+
+    def _follow(self, url: str, hops: list[str], proxy: str | None) -> str:
+        """Follow the chain from `hops[-1]`, appending each hop that passes the guard.
+
+        `hops` outlives a raised request error, so a retry resumes where it stopped.
+        """
+        with requests.Session() as session:
+            while len(hops) <= self._MAX_REQUESTS:
+                target = self._redirect_target(session, hops[-1], proxy)
+                if target is None:
+                    return self._resolved(url, hops[-1])
+                if not is_public_url(target):
+                    logger.warning(
+                        "Blocked redirect to non-public host: %s -> %s",
+                        url,
+                        target,
+                    )
                     return url
-        except Exception:  # best-effort: keep the last hop that passed the guard
-            logger.warning("Could not resolve redirects for %s", url, exc_info=True)
-        if resolved != url:
-            logger.info("Resolved %s -> %s", url, resolved)
-        return resolved
+                hops.append(target)
+        logger.warning("Too many redirects for %s", url)
+        return url
+
+    @staticmethod
+    def _resolved(url: str, final: str) -> str:
+        if final != url:
+            logger.info("Resolved %s -> %s", url, final)
+        return final
 
     def _redirect_target(
         self,
@@ -302,11 +353,10 @@ class WebParser:
             raise WebParseError(msg)
         return PrefixedText(text=text, prefix=backend.prefix)
 
-    def parse(self, url: str, *, resolve: bool = True) -> PrefixedText:
+    def parse(self, url: str) -> PrefixedText:
         """Resolve redirects, then extract main textual content from the URL.
 
-        Resolves the final destination (best-effort, SSRF-guarded) unless the
-        caller already did (`resolve=False`), parses with
+        Resolves the final destination (best-effort, SSRF-guarded), parses with
         the primary backend first, and falls back to the secondary on failure —
         including a block page.
 
@@ -319,8 +369,7 @@ class WebParser:
                 without attempting the fallback.
 
         """
-        if resolve:
-            url = self._resolver.resolve(url)
+        url = self._resolver.resolve(url)
         try:
             return self._extract(self._primary, url)
         except WebParseError as primary_error:

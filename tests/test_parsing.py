@@ -1,6 +1,7 @@
 import logging
 
 import pytest
+from curl_cffi.requests import exceptions as curl_errors
 from tavily.errors import TimeoutError as TavilyTimeoutError
 from tenacity import RetryError
 
@@ -222,29 +223,6 @@ def test_parse_url_propagates_non_retryable_exa_error(mocker):
     mock_tavily.extract.assert_not_called()
 
 
-def test_parse_skips_resolver_when_already_resolved(mocker):
-    """Test parse(resolve=False) hands the URL to the backends without resolving."""
-    mock_exa = mocker.MagicMock()
-    resolver = mocker.Mock()
-    detector = mocker.Mock()
-    detector.is_blocked.return_value = False
-    parser = WebParser(
-        ExaBackend(mock_exa),
-        TavilyBackend(mocker.MagicMock()),
-        resolver,
-        detector,
-    )
-    mock_exa.get_contents.return_value = mocker.Mock(
-        results=[mocker.Mock(text="Hi.")],
-    )
-
-    assert parser.parse("https://pca.st/episode/x", resolve=False).text == "Hi."
-    resolver.resolve.assert_not_called()
-    assert mock_exa.get_contents.call_args.kwargs["urls"] == [
-        "https://pca.st/episode/x",
-    ]
-
-
 def test_parse_resolves_url_before_extracting(mocker):
     """Test parse resolves the URL via the injected resolver before calling backends."""
     mock_exa = mocker.MagicMock()
@@ -448,17 +426,153 @@ def test_resolve_gives_up_on_a_redirect_loop(mocker, caplog):
 
 
 def test_resolve_falls_back_to_original_on_error(mocker, caplog):
-    """Test resolve returns the original URL when the request raises."""
+    """Test resolve returns the original URL once every attempt has dropped."""
     resolver = UrlResolver()
     mocker.patch("parsing.is_public_url", return_value=True)
     mocker.patch("utils.PROXIES", [])
-    _patch_get(mocker, side_effect=RuntimeError("boom"))
+    sleep = mocker.patch("parsing.time.sleep")
+    mock_get = _patch_get(mocker, side_effect=curl_errors.SSLError("dropped"))
 
     with caplog.at_level(logging.WARNING, logger="parsing"):
         result = resolver.resolve("https://example.com/article")
 
     assert result == "https://example.com/article"
-    assert "Could not resolve redirects" in caplog.text
+    assert mock_get.call_count == UrlResolver._ATTEMPTS
+    assert sleep.call_count == UrlResolver._ATTEMPTS - 1
+    # Only the last attempt carries a traceback.
+    assert [r.exc_info is not None for r in caplog.records] == [False, False, True]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        curl_errors.ReadTimeout("slow"),
+        curl_errors.ConnectTimeout("slow"),
+        ValueError("bad Location"),
+    ],
+    ids=["read-timeout", "connect-timeout", "not-a-request-error"],
+)
+def test_resolve_does_not_retry_timeouts_or_other_errors(mocker, error):
+    """Test only a dropped connection is retried: a timeout or a bug fails once."""
+    resolver = UrlResolver()
+    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("utils.PROXIES", [])
+    sleep = mocker.patch("parsing.time.sleep")
+    mock_get = _patch_get(mocker, side_effect=error)
+
+    assert resolver.resolve("https://example.com/a") == "https://example.com/a"
+    assert mock_get.call_count == 1
+    sleep.assert_not_called()
+
+
+def test_resolve_retries_a_failed_request_through_the_next_proxy(mocker):
+    """Test a dropped request is retried via another proxy, not the one that failed."""
+    resolver = UrlResolver()
+    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch(
+        "utils.PROXIES",
+        ["https://a:1@p1.example:1", "https://a:1@p2.example:1"],
+    )
+    mocker.patch("parsing.time.sleep")
+    mock_get = _patch_get(
+        mocker,
+        side_effect=[
+            curl_errors.ProxyError("proxy refused"),
+            _response(mocker, 302, "https://example.com/final"),
+            _response(mocker, 200),
+        ],
+    )
+
+    result = resolver.resolve("https://example.com/start")
+
+    assert result == "https://example.com/final"
+    first, second, _ = (c.kwargs["proxy"] for c in mock_get.call_args_list)
+    assert first != second
+
+
+def test_resolve_retry_resumes_from_the_last_good_hop(mocker):
+    """Test a retry after a mid-chain error does not request earlier hops again."""
+    resolver = UrlResolver()
+    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("utils.PROXIES", [])
+    mocker.patch("parsing.time.sleep")
+    mock_get = _patch_get(
+        mocker,
+        side_effect=[
+            _response(mocker, 302, "https://example.com/mid"),
+            curl_errors.ConnectionError("reset"),
+            _response(mocker, 302, "https://example.com/final"),
+            _response(mocker, 200),
+        ],
+    )
+
+    result = resolver.resolve("https://example.com/start")
+
+    assert result == "https://example.com/final"
+    assert [c.args[0] for c in mock_get.call_args_list] == [
+        "https://example.com/start",
+        "https://example.com/mid",
+        "https://example.com/mid",
+        "https://example.com/final",
+    ]
+
+
+def test_resolve_keeps_the_last_good_hop_when_attempts_run_out(mocker):
+    """Test resolve passes on the last hop that passed the guard after all retries."""
+    resolver = UrlResolver()
+    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("utils.PROXIES", [])
+    mocker.patch("parsing.time.sleep")
+    _patch_get(
+        mocker,
+        side_effect=[
+            _response(mocker, 302, "https://example.com/mid"),
+            *[curl_errors.SSLError("dropped")] * UrlResolver._ATTEMPTS,
+        ],
+    )
+
+    assert resolver.resolve("https://example.com/start") == "https://example.com/mid"
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "public", "expected"),
+    [
+        (
+            lambda m: [_response(m, 302, "https://example.com/mid"), ValueError("x")],
+            True,
+            ("https://example.com/mid", True),
+        ),
+        (
+            lambda m: [_response(m, 302, "https://example.com/mid"), _response(m)],
+            True,
+            ("https://example.com/mid", False),
+        ),
+        (
+            lambda m: [_response(m, 302, "http://10.0.0.1/")],
+            False,
+            ("https://example.com/start", False),
+        ),
+    ],
+    ids=["request-error", "completed", "blocked-hop"],
+)
+def test_resolution_flags_only_a_request_error_as_interrupted(
+    mocker,
+    side_effect,
+    public,
+    expected,
+):
+    """Test `interrupted` is set by a request error, not by a finished or blocked chain."""
+    resolver = UrlResolver()
+    mocker.patch(
+        "parsing.is_public_url",
+        side_effect=lambda u: public or "10.0.0.1" not in u,
+    )
+    mocker.patch("utils.PROXIES", [])
+    _patch_get(mocker, side_effect=side_effect(mocker))
+
+    result = resolver.resolution("https://example.com/start")
+
+    assert (result.url, result.interrupted) == expected
 
 
 def test_resolve_passes_proxy_when_configured(mocker):
