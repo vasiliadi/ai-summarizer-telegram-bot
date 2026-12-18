@@ -391,7 +391,7 @@ def test_handle_message_web_parse_error(message_factory, mocker):
 
 def test_handle_message_podcast_audio_not_found(message_factory, mocker):
     """Test handle_message explains a podcast episode whose audio cannot be found."""
-    msg = message_factory(content_type="text", text="https://castro.fm/episode/abc")
+    msg = message_factory(content_type="text", text="https://overcast.fm/+AA8GVBlKoJo")
     app, fakes = make_app(mocker)
     fakes.user_repo.select_user.return_value = mocker.MagicMock(approved=True)
     mocker.patch.object(

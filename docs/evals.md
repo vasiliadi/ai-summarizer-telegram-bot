@@ -342,7 +342,8 @@ with a leading space). Testing only for wrapping silently files every audio tran
 test runs first: the blank lines between Markdown paragraphs pull an article's mean line width
 under the subtitle threshold.
 
-A Castro transcript is a fourth source with **no stratum of its own**: it is one line per
+A Castro transcript, found only in traces from before the bot dropped Castro, is a fourth
+source with **no stratum of its own**: it is one line per
 utterance, and the one episode measured (2026-10-02) averaged 64 characters a line without
 timestamps — just over the 60 below which `stratum_of` calls a transcript YouTube. Timestamps,
 when Castro has them, add about 8 characters a line, so `stratum_of` files such an episode under

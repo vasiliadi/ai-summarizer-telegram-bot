@@ -23,7 +23,6 @@ from summary import Summarizer
 from transcription import (
     ApiBackend,
     AudioTranscriber,
-    CastroTranscriber,
     PocketCastsTranscriber,
     YouTubeTranscriber,
     YtDlpBackend,
@@ -72,7 +71,6 @@ def build_container() -> Container:
         downloader,
         audio_transcriber,
         yt_transcriber,
-        CastroTranscriber(),
         PocketCastsTranscriber(),
     )
     return Container(

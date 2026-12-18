@@ -178,7 +178,6 @@ def test_handle_url_youtube_pattern(message_factory, mocker):
 @pytest.mark.parametrize(
     "url",
     [
-        "https://castro.fm/episode/123",
         "https://overcast.fm/+AA8GVBlKoJo",
         "https://podcasts.apple.com/us/podcast/show/id256504435?i=1000805934894",
     ],
@@ -264,7 +263,7 @@ def test_handle_url_share_link_not_expanded_to_episode_raises(
 
 def test_handle_url_skips_resolver_for_other_links(message_factory, mocker):
     """Test only share links pay for a redirect lookup before routing."""
-    url = "https://castro.fm/episode/123"
+    url = "https://overcast.fm/+AA8GVBlKoJo"
     msg = message_factory(content_type="text", text=url)
     handlers, fakes = _make_handlers(mocker)
 
