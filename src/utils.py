@@ -15,7 +15,6 @@ from uuid import uuid4
 
 from config import (
     APPLE_PODCASTS_HOST,
-    CASTRO_HOST,
     OVERCAST_HOST,
     POCKETCASTS_HOST,
     POCKETCASTS_SHARE_HOST,
@@ -31,7 +30,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # `classify_url` kinds summarized from audio rather than parsed as a webpage.
-PODCAST_KINDS = frozenset({"castro", "overcast", "pocketcasts", "apple_podcasts"})
+PODCAST_KINDS = frozenset({"overcast", "pocketcasts", "apple_podcasts"})
 MEDIA_KINDS = PODCAST_KINDS | {"youtube"}
 _UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 
@@ -79,8 +78,6 @@ def classify_url(url: str) -> str | None:  # noqa: PLR0911
         return "web"
     if host in YT_HOSTS:
         return "youtube"
-    if host == CASTRO_HOST and parts.path.startswith("/episode/"):
-        return "castro"
     if host == OVERCAST_HOST and parts.path.startswith("/+"):
         return "overcast"
     segments = parts.path.strip("/").split("/")

@@ -28,17 +28,17 @@ def test_classify_url_strips_www_prefix():
     """Test classify_url routes www-prefixed media hosts to their media kind.
 
     Regression: routing used to be duplicated, and the second classifier matched
-    three literal lowercase prefixes. A www-prefixed Castro or youtu.be link was
+    three literal lowercase prefixes. A www-prefixed Overcast or youtu.be link was
     classified as media in handlers, then failed the second check and reached the
     file upload with the URL string as its file path.
     """
-    assert classify_url("https://www.castro.fm/episode/123") == "castro"
+    assert classify_url("https://www.overcast.fm/+AA8GVBlKoJo") == "overcast"
     assert classify_url("https://www.youtu.be/dQw4w9WgXcQ") == "youtube"
 
 
-def test_classify_url_castro_non_episode_path_is_web():
-    """Test classify_url only treats Castro /episode/ paths as media."""
-    assert classify_url("https://castro.fm/about") == "web"
+def test_classify_url_castro_episode_is_web():
+    """Test a Castro episode link is an ordinary webpage: Castro is not a media kind."""
+    assert classify_url("https://castro.fm/episode/123") == "web"
 
 
 @pytest.mark.parametrize(

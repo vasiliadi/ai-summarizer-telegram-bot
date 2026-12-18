@@ -47,7 +47,6 @@ if TYPE_CHECKING:
     from services import OpenRouterFiles, QuotaManager
     from transcription import (
         AudioTranscriber,
-        CastroTranscriber,
         PocketCastsTranscriber,
         YouTubeTranscriber,
     )
@@ -67,7 +66,6 @@ class Summarizer:
         downloader: Downloader,
         audio_transcriber: AudioTranscriber,
         yt_transcriber: YouTubeTranscriber,
-        castro_transcriber: CastroTranscriber,
         pocketcasts_transcriber: PocketCastsTranscriber,
     ) -> None:
         """Store the injected collaborators used to build a summary."""
@@ -77,7 +75,6 @@ class Summarizer:
         self._downloader = downloader
         self._audio_transcriber = audio_transcriber
         self._yt_transcriber = yt_transcriber
-        self._castro_transcriber = castro_transcriber
         self._pocketcasts_transcriber = pocketcasts_transcriber
 
     def _summarize_uploaded_file(
@@ -271,7 +268,7 @@ class Summarizer:
         )
         if isinstance(data, str):
             kind = classify_url(data)
-            if kind in ("youtube", "castro", "pocketcasts"):
+            if kind in ("youtube", "pocketcasts"):
                 if kind == "youtube":
                     # One rotation for the whole chain: no step reuses the last proxy.
                     proxies = proxy_rotation()
@@ -281,12 +278,7 @@ class Summarizer:
                     )
                     download = partial(self._downloader.download_yt, proxies=proxies)
                 else:
-                    transcriber = (
-                        self._castro_transcriber
-                        if kind == "castro"
-                        else self._pocketcasts_transcriber
-                    )
-                    get_transcript = transcriber.get_transcript
+                    get_transcript = self._pocketcasts_transcriber.get_transcript
                     download = partial(self._downloader.download_podcast, kind=kind)
                 try:
                     transcript_result = get_transcript(data)
