@@ -646,8 +646,13 @@ def test_summarize_youtube_uppercase_host_uses_transcript(mocker):
     "data",
     [
         "https://overcast.fm/+AA8GVBlKoJo",
+        (
+            "https://pocketcasts.com/podcast/show/40e2b0c0-3818-0134-eba6-0d50f522381b"
+            "/episode/fbbc5ded-e5bc-4577-a5da-31d408e2ff66"
+        ),
         File("video-id", "video-uid", file_path="videos/file.mp4"),
     ],
+    ids=["overcast", "pocketcasts", "telegram-file"],
 )
 def test_summarize_preflight_blocks_before_download(mocker, data):
     """Test summarize() blocks zero-quota users before any network IO."""
