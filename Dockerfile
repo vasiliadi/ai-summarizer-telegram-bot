@@ -7,7 +7,7 @@ ENV ENV=BUILD \
     MODAL_BUILD_VALIDATION=ignore \
     UV_PYTHON_INSTALL_DIR=/opt/python
 WORKDIR /app
-COPY --from=ghcr.io/astral-sh/uv:latest@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /bin/
+COPY --from=ghcr.io/astral-sh/uv:latest@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /bin/
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync \
     --frozen \
@@ -27,7 +27,7 @@ FROM base AS deps
 # uv's python-build-standalone interpreter is faster than the Docker Hub build.
 ENV UV_PYTHON_INSTALL_DIR=/opt/python
 WORKDIR /app
-COPY --from=ghcr.io/astral-sh/uv:latest@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /bin/
+COPY --from=ghcr.io/astral-sh/uv:latest@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /bin/
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync \
     --frozen \
