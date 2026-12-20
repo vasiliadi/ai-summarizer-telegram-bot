@@ -97,7 +97,7 @@ dev = [
     { name = "modal", specifier = "==1.7.1" },
     { name = "python-dotenv", specifier = "==1.2.4" },
     { name = "types-defusedxml", specifier = "==0.7.0.20260504" },
-    { name = "types-yt-dlp", specifier = "==2026.8.19.20261204" },
+    { name = "types-yt-dlp", specifier = "==2026.12.12.20261217" },
     { name = "yt-dlp", extras = ["deno"], specifier = "==2026.12.12" },
 ]
 modal = [{ name = "redis", specifier = "==8.2.1" }]
@@ -2250,11 +2250,11 @@ wheels = [
 
 [[package]]
 name = "types-yt-dlp"
-version = "2026.8.19.20261204"
+version = "2026.12.12.20261217"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/17/c7/4957cb3696c9946167efe75207aab84368baf1a63e62c728d6d540228eae/types_yt_dlp-2026.8.19.20261204.tar.gz", hash = "sha256:99211513fee26135374840952ac55475034eb6475e03fcc9bffc856445ee66e6", size = 42777, upload-time = "2026-12-04T02:37:48.719Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/56/0d/a767418855b98b804afd00dc85c682d48213568694fddd4af4c7f8b4bcd2/types_yt_dlp-2026.12.12.20261217.tar.gz", hash = "sha256:b772b06f874fd9622664b9b7a940ca32752a735f87be9fc21ab6b0bae1eaca1d", size = 42941, upload-time = "2026-12-17T07:52:25.467Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/53/6a/633da352f7852ffb576fda7a8cdb29f7eecccd47e776bc6b85155a76c651/types_yt_dlp-2026.8.19.20261204-py3-none-any.whl", hash = "sha256:c58ca5af3ddae083c290480489bf46912cee46de562718863a5f1e56540b84e5", size = 55388, upload-time = "2026-12-04T02:37:47.573Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/16/2f29f24a40aa20271d901ffc5d6eaac220bda1add118255bcf71f0110b0a/types_yt_dlp-2026.12.12.20261217-py3-none-any.whl", hash = "sha256:10611c58c6ee1a2760bdc8472e77358fd815ead458a6c337a4d11d4efcfab927", size = 55503, upload-time = "2026-12-17T07:52:24.701Z" },
 ]
 
 [[package]]

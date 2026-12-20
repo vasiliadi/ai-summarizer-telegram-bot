@@ -42,7 +42,7 @@ dev = [
     "modal==1.7.1",
     "python-dotenv==1.2.4",
     "types-defusedxml==0.7.0.20260504",
-    "types-yt-dlp==2026.8.19.20261204",
+    "types-yt-dlp==2026.12.12.20261217",
     "yt-dlp[deno]==2026.12.12",
 ]
 modal = [
