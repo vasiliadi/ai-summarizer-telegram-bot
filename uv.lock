@@ -87,14 +87,14 @@ requires-dist = [
 [package.metadata.requires-dev]
 build = [
     { name = "alembic", specifier = "==1.20.1" },
-    { name = "modal", specifier = "==1.7.0" },
+    { name = "modal", specifier = "==1.7.1" },
     { name = "psycopg2-binary", specifier = "==2.9.13" },
     { name = "sqlalchemy", specifier = "==2.1.10" },
 ]
 dev = [
     { name = "alembic", specifier = "==1.20.1" },
     { name = "black", specifier = "==26.12.0" },
-    { name = "modal", specifier = "==1.7.0" },
+    { name = "modal", specifier = "==1.7.1" },
     { name = "python-dotenv", specifier = "==1.2.4" },
     { name = "types-defusedxml", specifier = "==0.7.0.20260504" },
     { name = "types-yt-dlp", specifier = "==2026.8.19.20261204" },
@@ -1184,7 +1184,7 @@ wheels = [
 
 [[package]]
 name = "modal"
-version = "1.7.0"
+version = "1.7.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -1195,15 +1195,13 @@ dependencies = [
     { name = "protobuf" },
     { name = "rich" },
     { name = "synchronicity" },
-    { name = "toml" },
     { name = "types-certifi" },
-    { name = "types-toml" },
     { name = "typing-extensions" },
     { name = "watchfiles" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fe/73/093f135f29c9e217c4abaefca8330d08302e4e26936d8e3f864f623b6ddb/modal-1.7.0.tar.gz", hash = "sha256:32f9ebb3b55ff10fca694dc10c5ebebbc83c2cac85248f6042f3987997762e66", size = 1044266, upload-time = "2026-12-01T04:40:38.092Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/61/5e/2bbf74d55f5c08e38209000b4104863dde3c179c640b4e2f907aa02a9b54/modal-1.7.1.tar.gz", hash = "sha256:2d696c92fba64c2fc4becc3bd22a7dcd984751723d1dc3574d81e1b46298856d", size = 1078270, upload-time = "2026-12-16T20:40:10.799Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/eb/1e/7f6b8a36058e57a1d831cf9557e55532509fe2187017c0cfae4ec913c4a1/modal-1.7.0-py3-none-any.whl", hash = "sha256:bdabc75f7946dbf0666f5f466cdda1c86878747856e4b807ac91abd44f1bd859", size = 1177777, upload-time = "2026-12-01T04:40:35.969Z" },
+    { url = "https://files.pythonhosted.org/packages/5a/fe/bcc411ecde2ce9bc21e313a30fbc6961ae74e5b72f098c9df771997933a1/modal-1.7.1-py3-none-any.whl", hash = "sha256:12e5827e87753722bae8bd8aa21f07ca1e39cadc07e06c37cf18baadf8ee2fc6", size = 1213221, upload-time = "2026-12-16T20:40:06.097Z" },
 ]
 
 [[package]]
@@ -2224,15 +2222,6 @@ wheels = [
 ]
 
 [[package]]
-name = "toml"
-version = "0.10.2"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/be/ba/1f744cdc819428fc6b5084ec34d9b30660f6f9daaf70eead706e3203ec3c/toml-0.10.2.tar.gz", hash = "sha256:b3bda1d108d5dd99f4a20d24d9c348e91c4db7ab1b749200bded2f839ccbe68f", size = 22253, upload-time = "2020-11-01T01:40:22.204Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl", hash = "sha256:806143ae5bfb6a3c6e736a764057db0e6a0e05e338b5630894a5f779cabb4f9b", size = 16588, upload-time = "2020-11-01T01:40:20.672Z" },
-]
-
-[[package]]
 name = "truststore"
 version = "0.10.5"
 source = { registry = "https://pypi.org/simple" }
@@ -2257,15 +2246,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/da/d2/4553c8fa9cdebfe1e84b950cf790a4d2376a97fa016e43f7c65323fa6c7d/types_defusedxml-0.7.0.20260504.tar.gz", hash = "sha256:2ab2828a3f97111ba1c16cee273ad4124a831fc9198c41bf8368ff6ea48ad300", size = 10729, upload-time = "2026-05-04T05:22:50.192Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/bf/2d/8a4b5ba1d732b8bc691f0efbb1c6f77cb5f6f473b2afe181d83d910773c5/types_defusedxml-0.7.0.20260504-py3-none-any.whl", hash = "sha256:a959e3a0a43b93e464bd625d91ec9193a2703ddc10443bdd627792485fae0b10", size = 13467, upload-time = "2026-05-04T05:22:49.319Z" },
-]
-
-[[package]]
-name = "types-toml"
-version = "0.10.8.20260518"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/4b/11/6ece999e91f2ccb848ab4420f3f4816e78ac0541f739e6864affdaaa5737/types_toml-0.10.8.20260518.tar.gz", hash = "sha256:80e10facd24fdeda9d5c672187d72be3ac284843788d67f5aae59e3e016db6fe", size = 9419, upload-time = "2026-05-18T06:02:16.719Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/91/25/489751806bf5c95e4007f8e17409199c54d31e49ffbea07c5729b1286c8e/types_toml-0.10.8.20260518-py3-none-any.whl", hash = "sha256:0e564ab05f6fde62a315b3b5a9b6624fda569399795d30a37e64705a70459303", size = 9669, upload-time = "2026-05-18T06:02:15.86Z" },
 ]
 
 [[package]]
