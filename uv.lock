@@ -67,7 +67,7 @@ test = [
 requires-dist = [
     { name = "beautifulsoup4", specifier = "==4.15.0" },
     { name = "curl-cffi", specifier = "==0.17.1" },
-    { name = "exa-py", specifier = "==2.30.0" },
+    { name = "exa-py", specifier = "==2.31.0" },
     { name = "langfuse", specifier = "==5.3.0" },
     { name = "limits", specifier = "==5.8.0" },
     { name = "openai", specifier = "==3.76.1" },
@@ -755,7 +755,7 @@ wheels = [
 
 [[package]]
 name = "exa-py"
-version = "2.30.0"
+version = "2.31.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpcore" },
@@ -766,9 +766,9 @@ dependencies = [
     { name = "requests" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a3/d2/6e56f4c14078f1c29c3b4a5dc7aa8f79d87a458c7b1adebeaaf45f2d6119/exa_py-2.30.0.tar.gz", hash = "sha256:ccb46cde2acd5b8678d30548672fff4b1740a98f9ef9d55abde443a99f244164", size = 127045, upload-time = "2026-12-02T11:09:13.337Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cb/eb/189dc06626b74ab757d59cbe9dd887f280c94934e9d03745b6b596825b42/exa_py-2.31.0.tar.gz", hash = "sha256:66db19bd2936f835397ddaff005ff3e7a8ee7f1fcf27d731011c6a4bdfb167d2", size = 139292, upload-time = "2026-12-18T23:10:29.799Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2d/d0/2209faa37c2f3e992cc69ac12cb32feb6d169e8cedc0b75d586c35e03e68/exa_py-2.30.0-py3-none-any.whl", hash = "sha256:0148bee6e97d8427f09a09aedd1731650d25f8635cec5b4cdc8050f9624792c8", size = 153330, upload-time = "2026-12-02T11:09:12.073Z" },
+    { url = "https://files.pythonhosted.org/packages/f8/29/25929e0f989a5ce20ba453ecb85f2b85270e83dcb38b106232ccaa1875b5/exa_py-2.31.0-py3-none-any.whl", hash = "sha256:a6d269af967978a81767ff2b71b20490ae722c136488999eb739a7c0afbcfeab", size = 167323, upload-time = "2026-12-18T23:10:28.388Z" },
 ]
 
 [[package]]
