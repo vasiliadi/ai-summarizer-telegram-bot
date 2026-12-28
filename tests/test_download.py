@@ -9,7 +9,7 @@ from tenacity import RetryError
 from yt_dlp.utils import DownloadError
 
 from download import Downloader
-from exceptions import PodcastAudioNotFoundError
+from exceptions import PodcastAudioNotFoundError, PodcastAudioTooLargeError
 from utils import proxy_rotation
 
 PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"], CurlOpt.PROXY: ""}
@@ -637,7 +637,7 @@ def test_stream_to_file_deletes_a_file_over_the_size_limit(
     mocker.patch("download.requests.get", return_value=response)
     dest = tmp_path / "ep.mp3"
 
-    with pytest.raises(PodcastAudioNotFoundError, match="too large"):
+    with pytest.raises(PodcastAudioTooLargeError, match="is over"):
         downloader._stream_to_file("https://a.link/ep.mp3", str(dest), public_only=True)
 
     assert not dest.exists()

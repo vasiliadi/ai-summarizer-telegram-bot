@@ -8,6 +8,7 @@ import main as main_module
 from exceptions import (
     LimitExceededError,
     PodcastAudioNotFoundError,
+    PodcastAudioTooLargeError,
     ShareLinkResolveError,
     SubtitleError,
     WebParseError,
@@ -407,6 +408,27 @@ def test_handle_message_podcast_audio_not_found(message_factory, mocker):
         "Could not find the episode's audio. Check the link; the episode "
         "may be unavailable.",
     )
+
+
+def test_handle_message_podcast_audio_too_large(message_factory, mocker):
+    """Test an oversized episode is explained and kept out of Sentry events."""
+    msg = message_factory(content_type="text", text="https://overcast.fm/+AA8GVBlKoJo")
+    app, fakes = make_app(mocker)
+    mock_capture = mocker.patch("main.capture_exception")
+    fakes.user_repo.select_user.return_value = mocker.MagicMock(approved=True)
+    mocker.patch.object(
+        app,
+        "process_message_content",
+        side_effect=PodcastAudioTooLargeError("The episode's audio is over 500 MB."),
+    )
+
+    app.handle_message(msg)
+
+    fakes.bot.reply_to.assert_called_once_with(
+        msg,
+        "The episode's audio is over 500 MB. That is too large to summarize.",
+    )
+    mock_capture.assert_not_called()
 
 
 @pytest.mark.parametrize(

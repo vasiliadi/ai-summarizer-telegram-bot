@@ -129,7 +129,7 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `container.py` | `Container` + `build_container()` — the composition root; wires every collaborator to `config`'s clients. `Container` carries only the five roots `BotApp` holds (`bot`, `quota_manager`, `tracer`, `user_repo`, `handlers`); the rest of the graph is reached through `handlers`. |
 | `database.py` | `UserRepository` — users table access (SQLAlchemy + Postgres). |
 | `models.py` | `UsersOrm` — the single `users` table (id, approval, per-user settings, `daily_limit`). |
-| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `PodcastAudioNotFoundError` (a `ValueError`), `TranscriptionError`. |
+| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `PodcastAudioNotFoundError` and `PodcastAudioTooLargeError` (both `ValueError`s), `TranscriptionError`. |
 | `config.py` | All third-party clients (by design — see Cross-cutting patterns) + the `MODEL_SPECS` registry, labels, defaults, limits, constants. Side-effectful import (Sentry, logging, env). |
 | `prompts.py` | `PROMPTS` (strategy templates) + `SYSTEM_INSTRUCTION` + `prompt_version` (short hash over both, for trace metadata). |
 | `domain.py` | `PrefixedText` + `format_prefixed_summary` — source-provenance prefixing. `SummarySettings` — the per-request settings every `Summarizer` entry point takes. |
@@ -269,7 +269,7 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 - **Retries.** Network/model calls use `tenacity` `@retry`; persistent failure
   surfaces as `RetryError`, which `handle_message` maps to a user-facing
   "try again later" message. Other mapped errors: `LimitExceededError`,
-  `WebParseError`, `SubtitleError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL). All exceptions except `SubtitleError` (see *Subtitle files are summarized as text*) are sent to Sentry via `capture_exception`.
+  `WebParseError`, `SubtitleError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL), `PodcastAudioTooLargeError`, `ShareLinkResolveError`. All exceptions except `SubtitleError` (see *Subtitle files are summarized as text*) and the last two, which are expected refusals, are sent to Sentry via `capture_exception`.
 - **A streamed download's timeout is not a total.** With `stream=True`, curl_cffi's `(connect, read)`
   tuple sets a connect limit plus a stall limit (no bytes for connect + read seconds), never a cap on
   the whole transfer. So `Downloader` retries `Timeout` like a connection error: it means a stuck
@@ -434,7 +434,7 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     `raise_for_status` accepts 3xx. Audio hosts chain through
     tracking redirects, so checking only the first URL is not enough: the request to a
     private hop would already have been sent. An audio file over 500 MiB
-    (`Downloader._MAX_BYTES`) is refused and deleted: a streamed request has no total time
+    (`Downloader._MAX_BYTES`) is deleted and refused with `PodcastAudioTooLargeError`: a streamed request has no total time
     limit, so an endless body would fill the disk. Pocket Casts UUIDs are lowercased before the
     episode lookup, as the API lists them in lowercase.
 - **Redirects are resolved before parsing, behind an SSRF guard.** `UrlResolver.resolve` sends
@@ -456,7 +456,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 - **Checked addresses are pinned.** `pin_public_url` resolves the host once and returns a
   `CURLOPT_RESOLVE` entry with the addresses it checked, so curl connects to those instead of
   resolving the name again; otherwise a DNS answer that changes in between (DNS rebinding) would
-  reach an internal host. The entry's host is `*`, so it holds however curl spells the name; that is
+  reach an internal host. The name is looked up as written: without its trailing dot, a DNS search
+  list could turn it into another host. The entry's host is `*`, so it holds however curl spells the name; that is
   correct only because redirects are off and each hop gets its own entry. `UrlResolver` sets it as
   `session.curl_options` before each request, because `Session.get` rejects a `curl_options`
   argument although the type stubs allow it. **A proxied request is not pinned**: the proxy

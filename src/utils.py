@@ -155,7 +155,7 @@ def pin_public_url(url: str) -> dict[CurlOpt, list[str] | str] | None:
     """
     try:
         parts = urlsplit(url)
-        hostname = (parts.hostname or "").rstrip(".")
+        hostname = parts.hostname
         port = parts.port
     except ValueError:
         # urlsplit rejects bracket-malformed authorities ("https://[") and bad ports.

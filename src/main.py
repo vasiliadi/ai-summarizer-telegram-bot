@@ -30,6 +30,7 @@ from container import build_container
 from exceptions import (
     LimitExceededError,
     PodcastAudioNotFoundError,
+    PodcastAudioTooLargeError,
     ShareLinkResolveError,
     SubtitleError,
     WebParseError,
@@ -287,7 +288,7 @@ class BotApp:
             self._handlers.handle_url(message, user, url)
 
     # Unified handler
-    def handle_message(self, message: Message) -> None:
+    def handle_message(self, message: Message) -> None:  # noqa: C901
         """Universal entry point: authorize the sender, then route and trace it.
 
         Every failure the summarization pipeline raises terminates here — reported to
@@ -337,6 +338,9 @@ class BotApp:
                 "Could not find the episode's audio. Check the link; the episode "
                 "may be unavailable.",
             )
+        except PodcastAudioTooLargeError as e:
+            logger.warning("Podcast audio refused: %s", e)
+            self._bot.reply_to(message, f"{e} That is too large to summarize.")
         except ShareLinkResolveError as e:
             # Not captured: an expected refusal. See architecture.md → *Podcast pages
             # give the audio URL*.

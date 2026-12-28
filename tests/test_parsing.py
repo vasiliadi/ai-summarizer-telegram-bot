@@ -381,6 +381,23 @@ def test_pin_public_url_checks_the_ipv4_inside_a_nat64_address(mocker, address, 
     assert (pin_public_url("https://example.com/") is not None) is public
 
 
+def test_pin_public_url_looks_up_an_absolute_hostname_unchanged(mocker):
+    """pin_public_url keeps the trailing dot, so no DNS search suffix is tried."""
+    lookup = mocker.patch(
+        "utils.socket.getaddrinfo",
+        return_value=[(None, None, None, None, ("93.184.216.34", 0))],
+    )
+
+    assert pin_public_url("https://example.com./") == PINS
+    assert lookup.call_args.args[0] == "example.com."
+
+
+@pytest.mark.parametrize("url", ["https://./", "https://../", "http://localhost./"])
+def test_pin_public_url_rejects_dotted_local_or_empty_hosts(url):
+    """pin_public_url still refuses dot-only hosts and an absolute localhost."""
+    assert pin_public_url(url) is None
+
+
 def test_pin_public_url_rejects_an_invalid_port():
     """pin_public_url returns None for a port outside the valid range."""
     assert pin_public_url("https://example.com:99999/") is None

@@ -23,7 +23,7 @@ from tenacity import (
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
-from exceptions import PodcastAudioNotFoundError
+from exceptions import PodcastAudioNotFoundError, PodcastAudioTooLargeError
 from utils import (
     generate_temporary_name,
     pin_public_url,
@@ -134,8 +134,9 @@ class Downloader:
                         for chunk in r.iter_content(chunk_size=8192):
                             size += len(chunk)
                             if size > cls._MAX_BYTES:
-                                msg = "Audio file is too large."
-                                raise PodcastAudioNotFoundError(msg)  # noqa: TRY301
+                                limit = cls._MAX_BYTES // 1024**2
+                                msg = f"The episode's audio is over {limit} MB."
+                                raise PodcastAudioTooLargeError(msg)  # noqa: TRY301
                             if chunk:
                                 f.write(chunk)
                 except Exception:
@@ -212,8 +213,8 @@ class Downloader:
 
         Raises:
             PodcastAudioNotFoundError: If the page or feed gives no audio URL, or
-                the audio URL or one of its redirects is not a public address, or the
-                file is over `_MAX_BYTES`.
+                the audio URL or one of its redirects is not a public address.
+            PodcastAudioTooLargeError: If the audio is over `_MAX_BYTES`.
             TypeError: If the audio URL found is not a string.
             HTTPError: If the HTTP request fails.
             RetryError: If SSL/connection/timeout failures persist after retries.
