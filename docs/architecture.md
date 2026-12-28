@@ -433,7 +433,9 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     is an error, never kept as the file: curl's
     `raise_for_status` accepts 3xx. Audio hosts chain through
     tracking redirects, so checking only the first URL is not enough: the request to a
-    private hop would already have been sent. Pocket Casts UUIDs are lowercased before the
+    private hop would already have been sent. An audio file over 500 MiB
+    (`Downloader._MAX_BYTES`) is refused and deleted: a streamed request has no total time
+    limit, so an endless body would fill the disk. Pocket Casts UUIDs are lowercased before the
     episode lookup, as the API lists them in lowercase.
 - **Redirects are resolved before parsing, behind an SSRF guard.** `UrlResolver.resolve` sends
   streamed, browser-impersonated GETs on one session through one proxy (bodies never read) and
@@ -458,7 +460,11 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   correct only because redirects are off and each hop gets its own entry. `UrlResolver` sets it as
   `session.curl_options` before each request, because `Session.get` rejects a `curl_options`
   argument although the type stubs allow it. **A proxied request is not pinned**: the proxy
-  resolves the name itself, and `*` could match the proxy's own host. The guard therefore does not
+  resolves the name itself, and `*` could match the proxy's own host. Only `PROXY` counts here:
+  the pins carry an empty `CURLOPT_PROXY`, so a direct request ignores `http_proxy` and
+  `https_proxy`, which would otherwise bypass the pin, or send the proxy login to the target when
+  both use the same port. A NAT64 address (`64:ff9b::/96`) is judged by the IPv4 address inside it,
+  since `is_global` accepts them all. The guard therefore does not
   cover what the proxy can reach, so do not run the proxy inside the bot's private network.
 - **Exa returns the whole page as plain text.** `ExaBackend` requests
   `text={"verbosity": "compact"}`: no `max_characters` cap and no `include_html_tags`, so the

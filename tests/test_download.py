@@ -1,3 +1,4 @@
+import itertools
 import json
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from download import Downloader
 from exceptions import PodcastAudioNotFoundError
 from utils import proxy_rotation
 
-PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"]}
+PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"], CurlOpt.PROXY: ""}
 
 
 @pytest.fixture(autouse=True)
@@ -622,6 +623,25 @@ def test_stream_to_file_public_only_follows_public_redirects(mocker, downloader)
     assert mock_get.call_args_list[1].kwargs["allow_redirects"] is False
     assert all(c.kwargs["curl_options"] == PINS for c in mock_get.call_args_list)
     mock_open().write.assert_called_once_with(b"audio")
+
+
+def test_stream_to_file_deletes_a_file_over_the_size_limit(
+    mocker,
+    downloader,
+    tmp_path,
+):
+    """Test an endless body is cut off at the limit and leaves no file behind."""
+    mocker.patch.object(Downloader, "_MAX_BYTES", 10)
+    response = _audio_response(mocker)
+    response.iter_content.return_value = itertools.repeat(b"audio")
+    mocker.patch("download.requests.get", return_value=response)
+    dest = tmp_path / "ep.mp3"
+
+    with pytest.raises(PodcastAudioNotFoundError, match="too large"):
+        downloader._stream_to_file("https://a.link/ep.mp3", str(dest), public_only=True)
+
+    assert not dest.exists()
+    response.close.assert_called_once_with()
 
 
 def test_stream_to_file_public_only_refuses_private_redirect(

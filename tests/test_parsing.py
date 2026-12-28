@@ -24,7 +24,7 @@ from parsing import (
 )
 from utils import pin_public_url
 
-PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"]}
+PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"], CurlOpt.PROXY: ""}
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -363,7 +363,22 @@ def test_pin_public_url_pins_every_address_on_the_url_port(mocker, url, port):
     )
     assert pin_public_url(url) == {
         CurlOpt.RESOLVE: [f"*:{port}:[2606:4700::1111],93.184.216.34"],
+        CurlOpt.PROXY: "",
     }
+
+
+@pytest.mark.parametrize(
+    ("address", "public"),
+    [("64:ff9b::a9fe:a9fe", False), ("64:ff9b::5db8:d822", True)],
+    ids=["169.254.169.254", "93.184.216.34"],
+)
+def test_pin_public_url_checks_the_ipv4_inside_a_nat64_address(mocker, address, public):
+    """pin_public_url judges a NAT64 address by the IPv4 address it leads to."""
+    mocker.patch(
+        "utils.socket.getaddrinfo",
+        return_value=[(None, None, None, None, (address, 0, 0, 0))],
+    )
+    assert (pin_public_url("https://example.com/") is not None) is public
 
 
 def test_pin_public_url_rejects_an_invalid_port():
@@ -632,8 +647,8 @@ def test_resolve_omits_proxy_when_none_configured(mocker):
     assert mock_get.call_args.kwargs["proxy"] is None
 
 
-def test_resolve_connects_only_to_the_checked_addresses(mocker):
-    """Test real curl uses each hop's pinned address, never a second DNS lookup."""
+def test_resolve_connects_only_to_the_checked_addresses(mocker, monkeypatch):
+    """Test real curl uses each hop's pinned address, not DNS or an environment proxy."""
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -652,10 +667,14 @@ def test_resolve_connects_only_to_the_checked_addresses(mocker):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     port = server.server_address[1]
     mocker.patch(
-        "parsing.pin_public_url",
-        return_value={CurlOpt.RESOLVE: [f"*:{port}:127.0.0.1"]},
+        "utils.socket.getaddrinfo",
+        return_value=[(None, None, None, None, ("127.0.0.1", 0))],
     )
+    mocker.patch("utils._is_global", return_value=True)
     mocker.patch("utils.PROXIES", [])
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         # .invalid never resolves, so only the pinned address can answer.

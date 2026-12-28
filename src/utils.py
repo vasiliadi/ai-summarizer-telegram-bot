@@ -137,7 +137,17 @@ def pocketcasts_episode(data: Any, episode_uuid: str) -> dict[str, Any]:  # noqa
     return {}
 
 
-def pin_public_url(url: str) -> dict[CurlOpt, list[str]] | None:
+_NAT64_NETWORK = ipaddress.IPv6Network("64:ff9b::/96")
+
+
+def _is_global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if ip in _NAT64_NETWORK:
+        # A NAT64 gateway connects to the IPv4 address in the low 32 bits.
+        ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return ip.is_global
+
+
+def pin_public_url(url: str) -> dict[CurlOpt, list[str] | str] | None:
     """Return curl options pinning `url` to its checked IPs, or None if not public.
 
     Public means http(s) with a host that resolves only to global addresses. See
@@ -160,11 +170,12 @@ def pin_public_url(url: str) -> dict[CurlOpt, list[str]] | None:
         # UnicodeError: getaddrinfo rejects invalid/over-long IDNA labels.
         return None
     ips = [ipaddress.ip_address(addr[4][0]) for addr in results]
-    if not ips or not all(ip.is_global for ip in ips):
+    if not ips or not all(_is_global(ip) for ip in ips):
         return None
     pinned = ",".join(f"[{ip}]" if ip.version == 6 else str(ip) for ip in ips)  # noqa: PLR2004
     # "*" pins the connection however curl spells the host (IDNA, trailing dot).
-    return {CurlOpt.RESOLVE: [f"*:{port}:{pinned}"]}
+    # The empty PROXY turns off environment proxies, whose host "*" would also match.
+    return {CurlOpt.RESOLVE: [f"*:{port}:{pinned}"], CurlOpt.PROXY: ""}
 
 
 def is_srt_document(file_name: str | None, mime_type: str | None) -> bool:

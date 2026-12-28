@@ -33,7 +33,7 @@ from transcription import (
 from utils import proxy_rotation
 
 URL = "https://www.youtube.com/watch?v=test"
-PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"]}
+PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"], CurlOpt.PROXY: ""}
 
 
 def _install_mock_ydl(mocker, tmp_path, info, vtt_name, vtt_text, probe_errors=()):

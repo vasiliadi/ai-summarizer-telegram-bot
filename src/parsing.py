@@ -281,7 +281,7 @@ class UrlResolver:
     def _follow(
         self,
         url: str,
-        hops: list[tuple[str, dict[CurlOpt, list[str]]]],
+        hops: list[tuple[str, dict[CurlOpt, list[str] | str]]],
         proxy: str | None,
     ) -> str:
         """Follow the chain from `hops[-1]`, appending each hop that passes the guard.

@@ -47,6 +47,7 @@ class Downloader:
     """Downloads media from YouTube, podcast services, and Telegram."""
 
     _MAX_REQUESTS: ClassVar[int] = 10
+    _MAX_BYTES: ClassVar[int] = 500 * 1024 * 1024
     _REDIRECT_CODES: ClassVar[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
 
     def __init__(self, tg_api_token: str) -> None:
@@ -82,7 +83,7 @@ class Downloader:
         return str(min(audio_only_formats, key=sort_key)["format_id"])
 
     @classmethod
-    def _stream_to_file(
+    def _stream_to_file(  # noqa: C901
         cls,
         url: str,
         dest: str,
@@ -128,8 +129,13 @@ class Downloader:
                     logger.exception("%s: status code", r.status_code)
                     raise
                 try:
+                    size = 0
                     with Path(dest).open("wb") as f:
                         for chunk in r.iter_content(chunk_size=8192):
+                            size += len(chunk)
+                            if size > cls._MAX_BYTES:
+                                msg = "Audio file is too large."
+                                raise PodcastAudioNotFoundError(msg)  # noqa: TRY301
                             if chunk:
                                 f.write(chunk)
                 except Exception:
@@ -206,7 +212,8 @@ class Downloader:
 
         Raises:
             PodcastAudioNotFoundError: If the page or feed gives no audio URL, or
-                the audio URL or one of its redirects is not a public address.
+                the audio URL or one of its redirects is not a public address, or the
+                file is over `_MAX_BYTES`.
             TypeError: If the audio URL found is not a string.
             HTTPError: If the HTTP request fails.
             RetryError: If SSL/connection/timeout failures persist after retries.
