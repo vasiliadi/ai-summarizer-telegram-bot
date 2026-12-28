@@ -26,7 +26,7 @@ from yt_dlp.utils import DownloadError
 from exceptions import PodcastAudioNotFoundError
 from utils import (
     generate_temporary_name,
-    is_public_url,
+    pin_public_url,
     pocketcasts_episode,
     pocketcasts_uuids,
 )
@@ -93,11 +93,12 @@ class Downloader:
         """GET `url` and stream the body to `dest` in 8 KB chunks.
 
         With `public_only`, redirects are followed one hop at a time and every hop
-        must pass `is_public_url` before it is requested.
+        must pass `pin_public_url` before it is requested.
         """
         # See architecture.md → *Podcast pages give the audio URL*.
         for _ in range(cls._MAX_REQUESTS):
-            if public_only and not is_public_url(url):
+            pins = pin_public_url(url) if public_only else None
+            if public_only and pins is None:
                 msg = "Audio URL is not a public address."
                 raise PodcastAudioNotFoundError(msg)
             r = requests.get(
@@ -107,6 +108,7 @@ class Downloader:
                 verify=True,
                 timeout=timeout,
                 allow_redirects=not public_only,
+                curl_options=pins,
             )
             try:
                 if public_only and 300 <= r.status_code < 400:  # noqa: PLR2004

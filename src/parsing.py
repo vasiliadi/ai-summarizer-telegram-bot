@@ -28,9 +28,10 @@ from config import (
 )
 from domain import PrefixedText, Resolution
 from exceptions import WebParseError
-from utils import is_public_url, proxy_rotation
+from utils import pin_public_url, proxy_rotation
 
 if TYPE_CHECKING:
+    from curl_cffi import CurlOpt
     from exa_py import Exa
     from tavily import TavilyClient
     from tenacity import _utils as tenacity_utils
@@ -231,11 +232,13 @@ class UrlResolver:
         See architecture.md → *Redirects are resolved before parsing, behind an SSRF
         guard*.
         """
-        if not is_public_url(url):
+        pins = pin_public_url(url)
+        if pins is None:
             logger.warning("Blocked non-public URL: %s", url)
             return Resolution(url, interrupted=False)
         proxies = proxy_rotation()
-        hops = [url]  # every URL that passed the guard, in order
+        # Every URL that passed the guard, with its pinned addresses, in order.
+        hops = [(url, pins)]
         attempt = 0
         while True:  # each pass ends in a return or a retry; no exhausted-loop path
             attempt += 1
@@ -253,7 +256,10 @@ class UrlResolver:
                         self._ATTEMPTS,
                         exc_info=True,
                     )
-                    return Resolution(self._resolved(url, hops[-1]), interrupted=True)
+                    return Resolution(
+                        self._resolved(url, hops[-1][0]),
+                        interrupted=True,
+                    )
                 logger.warning(
                     "Redirect request for %s failed (attempt %d/%d), retrying: %s: %s",
                     url,
@@ -272,24 +278,33 @@ class UrlResolver:
             (CurlConnectionError, ProxyError),
         ) and not isinstance(error, Timeout)
 
-    def _follow(self, url: str, hops: list[str], proxy: str | None) -> str:
+    def _follow(
+        self,
+        url: str,
+        hops: list[tuple[str, dict[CurlOpt, list[str]]]],
+        proxy: str | None,
+    ) -> str:
         """Follow the chain from `hops[-1]`, appending each hop that passes the guard.
 
         `hops` outlives a raised request error, so a retry resumes where it stopped.
         """
         with requests.Session() as session:
             while len(hops) <= self._MAX_REQUESTS:
-                target = self._redirect_target(session, hops[-1], proxy)
+                current, pins = hops[-1]
+                # See architecture.md → *Checked addresses are pinned*.
+                session.curl_options = {} if proxy else pins
+                target = self._redirect_target(session, current, proxy)
                 if target is None:
-                    return self._resolved(url, hops[-1])
-                if not is_public_url(target):
+                    return self._resolved(url, current)
+                target_pins = pin_public_url(target)
+                if target_pins is None:
                     logger.warning(
                         "Blocked redirect to non-public host: %s -> %s",
                         url,
                         target,
                     )
                     return url
-                hops.append(target)
+                hops.append((target, target_pins))
         logger.warning("Too many redirects for %s", url)
         return url
 

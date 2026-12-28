@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from curl_cffi import CurlOpt
 from curl_cffi.requests.exceptions import HTTPError, Timeout
 from tenacity import RetryError
 from yt_dlp.utils import DownloadError
@@ -10,11 +11,13 @@ from download import Downloader
 from exceptions import PodcastAudioNotFoundError
 from utils import proxy_rotation
 
+PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"]}
+
 
 @pytest.fixture(autouse=True)
 def public_urls(mocker):
     """Treat every audio URL as public, so no test resolves DNS."""
-    return mocker.patch("download.is_public_url", return_value=True)
+    return mocker.patch("download.pin_public_url", return_value=PINS)
 
 
 def _audio_only_info():
@@ -97,6 +100,7 @@ def test_download_tg_happy_path(mocker, downloader):
         verify=True,
         timeout=(30, 120),
         allow_redirects=True,
+        curl_options=None,
     )
     mock_resp.iter_content.assert_called_once_with(chunk_size=8192)
     mock_resp.raise_for_status.assert_called_once()
@@ -589,7 +593,7 @@ def test_download_podcast_refuses_non_public_audio_url(
     public_urls,
 ):
     """Test download_podcast never requests an audio URL on a non-public address."""
-    public_urls.return_value = False
+    public_urls.return_value = None
     page = _page(mocker, b'<audio><source src="http://169.254.169.254/x"></audio>')
     mock_get = mocker.patch("download.requests.get", return_value=page)
     mocker.patch("download.requote_uri", side_effect=lambda x: x)
@@ -616,6 +620,7 @@ def test_stream_to_file_public_only_follows_public_redirects(mocker, downloader)
 
     assert mock_get.call_args_list[1].args[0] == "https://a.link/final.mp3"
     assert mock_get.call_args_list[1].kwargs["allow_redirects"] is False
+    assert all(c.kwargs["curl_options"] == PINS for c in mock_get.call_args_list)
     mock_open().write.assert_called_once_with(b"audio")
 
 
@@ -625,7 +630,7 @@ def test_stream_to_file_public_only_refuses_private_redirect(
     public_urls,
 ):
     """Test a redirect to an internal address is refused before it is requested."""
-    public_urls.side_effect = lambda u: "10.0.0.1" not in u
+    public_urls.side_effect = lambda u: None if "10.0.0.1" in u else PINS
     mock_get = mocker.patch(
         "download.requests.get",
         return_value=_audio_response(mocker, status=302, location="http://10.0.0.1/"),

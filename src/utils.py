@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+from curl_cffi import CurlOpt
+
 from config import (
     APPLE_PODCASTS_HOST,
     OVERCAST_HOST,
@@ -135,28 +137,34 @@ def pocketcasts_episode(data: Any, episode_uuid: str) -> dict[str, Any]:  # noqa
     return {}
 
 
-def is_public_url(url: str) -> bool:
-    """Return True only for http(s) whose host resolves only to global IPs.
+def pin_public_url(url: str) -> dict[CurlOpt, list[str]] | None:
+    """Return curl options pinning `url` to its checked IPs, or None if not public.
 
-    Rejects localhost, private RFC1918 ranges, link-local (169.254.x.x / ::1),
-    and any other non-global address to block SSRF.
+    Public means http(s) with a host that resolves only to global addresses. See
+    architecture.md → *Checked addresses are pinned*.
     """
     try:
         parts = urlsplit(url)
         hostname = (parts.hostname or "").rstrip(".")
+        port = parts.port
     except ValueError:
-        # urlsplit rejects bracket-malformed authorities ("https://[").
-        return False
+        # urlsplit rejects bracket-malformed authorities ("https://[") and bad ports.
+        return None
     if parts.scheme not in ("http", "https") or not hostname:
-        return False
+        return None
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
     try:
-        results = socket.getaddrinfo(hostname, None)
+        results = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
     except OSError, UnicodeError:
         # UnicodeError: getaddrinfo rejects invalid/over-long IDNA labels.
-        return False
-    return bool(results) and all(
-        ipaddress.ip_address(addr[4][0]).is_global for addr in results
-    )
+        return None
+    ips = [ipaddress.ip_address(addr[4][0]) for addr in results]
+    if not ips or not all(ip.is_global for ip in ips):
+        return None
+    pinned = ",".join(f"[{ip}]" if ip.version == 6 else str(ip) for ip in ips)  # noqa: PLR2004
+    # "*" pins the connection however curl spells the host (IDNA, trailing dot).
+    return {CurlOpt.RESOLVE: [f"*:{port}:{pinned}"]}
 
 
 def is_srt_document(file_name: str | None, mime_type: str | None) -> bool:
