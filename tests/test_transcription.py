@@ -1239,16 +1239,25 @@ def test_pocketcasts_transcript_follows_public_redirects(mocker):
     get = _mock_pocketcasts(
         mocker,
         _show_notes([{"url": "https://t/ep.vtt"}]),
-        _pc_response(mocker, status=302, location="/final.vtt"),
+        _pc_response(mocker, status=302, location="https://u/final.vtt"),
         _pc_response(mocker, b"WEBVTT"),
+    )
+
+    final_pins = {CurlOpt.RESOLVE: ["*:443:93.184.216.35"], CurlOpt.PROXY: ""}
+    mocker.patch(
+        "transcription.pin_public_url",
+        side_effect=lambda u: final_pins if "//u/" in u else PINS,
     )
 
     result = PocketCastsTranscriber().get_transcript(PC_URL)
 
     assert result.text == "WEBVTT"
-    assert get.call_args_list[2].args[0] == "https://t/final.vtt"
+    assert get.call_args_list[2].args[0] == "https://u/final.vtt"
     assert get.call_args_list[2].kwargs["allow_redirects"] is False
-    assert all(c.kwargs["curl_options"] == PINS for c in get.call_args_list[1:])
+    assert [c.kwargs["curl_options"] for c in get.call_args_list[1:]] == [
+        PINS,
+        final_pins,
+    ]
 
 
 def test_pocketcasts_transcript_refuses_redirect_to_private_host(mocker):

@@ -704,6 +704,32 @@ def test_resolve_connects_only_to_the_checked_addresses(mocker, monkeypatch):
     assert hosts == [f"first.invalid:{port}", f"second.invalid:{port}"]
 
 
+def test_resolve_pins_each_hop_to_its_own_addresses(mocker):
+    """Test a redirect hop is requested with its own pins, not the previous hop's."""
+    final_pins = {CurlOpt.RESOLVE: ["*:443:93.184.216.35"], CurlOpt.PROXY: ""}
+    mocker.patch(
+        "parsing.pin_public_url",
+        side_effect=lambda u: final_pins if "b.example" in u else PINS,
+    )
+    mocker.patch("utils.PROXIES", [])
+    session = mocker.patch(
+        "parsing.requests.Session",
+    ).return_value.__enter__.return_value
+    responses = iter(
+        [_response(mocker, 302, "https://b.example/final"), _response(mocker)],
+    )
+    used = []
+
+    def get(*_args, **_kwargs):
+        used.append(session.curl_options)
+        return next(responses)
+
+    session.get.side_effect = get
+
+    assert UrlResolver().resolve("https://a.example/x") == "https://b.example/final"
+    assert used == [PINS, final_pins]
+
+
 def test_resolve_does_not_pin_through_a_proxy(mocker):
     """Test a proxied request carries no pins: the wildcard could match the proxy."""
     mocker.patch("parsing.pin_public_url", return_value=PINS)

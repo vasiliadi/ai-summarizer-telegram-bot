@@ -605,12 +605,18 @@ def test_download_podcast_refuses_non_public_audio_url(
     mock_get.assert_called_once()
 
 
-def test_stream_to_file_public_only_follows_public_redirects(mocker, downloader):
+def test_stream_to_file_public_only_follows_public_redirects(
+    mocker,
+    downloader,
+    public_urls,
+):
     """Test each audio redirect hop is requested with redirects off, then streamed."""
+    final_pins = {CurlOpt.RESOLVE: ["*:443:93.184.216.35"], CurlOpt.PROXY: ""}
+    public_urls.side_effect = lambda u: final_pins if "b.link" in u else PINS
     mock_get = mocker.patch(
         "download.requests.get",
         side_effect=[
-            _audio_response(mocker, status=302, location="/final.mp3"),
+            _audio_response(mocker, status=302, location="https://b.link/final.mp3"),
             _audio_response(mocker),
         ],
     )
@@ -619,9 +625,12 @@ def test_stream_to_file_public_only_follows_public_redirects(mocker, downloader)
 
     downloader._stream_to_file("https://a.link/ep.mp3", "dest.mp3", public_only=True)
 
-    assert mock_get.call_args_list[1].args[0] == "https://a.link/final.mp3"
+    assert mock_get.call_args_list[1].args[0] == "https://b.link/final.mp3"
     assert mock_get.call_args_list[1].kwargs["allow_redirects"] is False
-    assert all(c.kwargs["curl_options"] == PINS for c in mock_get.call_args_list)
+    assert [c.kwargs["curl_options"] for c in mock_get.call_args_list] == [
+        PINS,
+        final_pins,
+    ]
     mock_open().write.assert_called_once_with(b"audio")
 
 
