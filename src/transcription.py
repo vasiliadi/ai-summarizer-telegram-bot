@@ -251,7 +251,7 @@ class YtDlpBackend(TranscriptBackend):
             RetryError: If TranscriptDownloadError persists after all retries.
 
         """
-        temp_basename = generate_temporary_name()
+        temp_base = Path(generate_temporary_name())
         proxy = next(proxies)
         probe_opts: _YoutubeDLOptions = {
             "proxy": proxy,
@@ -330,7 +330,7 @@ class YtDlpBackend(TranscriptBackend):
                     "when": "before_dl",
                 },
             ],
-            "outtmpl": temp_basename,
+            "outtmpl": str(temp_base),
         }
 
         # Phase 2: download and convert subtitles.
@@ -354,7 +354,7 @@ class YtDlpBackend(TranscriptBackend):
                 msg = "yt-dlp subtitle fetch failed"
                 raise TranscriptDownloadError(msg) from e
 
-            vtt_files = list(Path.cwd().glob(f"{temp_basename}.*.vtt"))
+            vtt_files = list(temp_base.parent.glob(f"{temp_base.name}.*.vtt"))
 
             if not vtt_files:
                 msg = "No subtitles available via yt-dlp"
@@ -366,7 +366,7 @@ class YtDlpBackend(TranscriptBackend):
                 msg = "Failed to read downloaded VTT file"
                 raise DownloadError(msg) from e
         finally:
-            for f in Path.cwd().glob(f"{temp_basename}.*"):
+            for f in temp_base.parent.glob(f"{temp_base.name}.*"):
                 clean_up(file=str(f))
 
 

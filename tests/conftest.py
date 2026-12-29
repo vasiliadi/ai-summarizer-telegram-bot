@@ -40,6 +40,14 @@ def _harness_env(monkeypatch):
     monkeypatch.delenv("SENTRY_ENVIRONMENT")
 
 
+@pytest.fixture(autouse=True)
+def temp_dir(monkeypatch, tmp_path):
+    """Point the bot's temp files at a directory of this test's own."""
+    path = tmp_path / "bot_temp"
+    monkeypatch.setattr("utils.TEMP_DIR", path)
+    return path
+
+
 @pytest.fixture
 def message_factory():
     """Fixture to generate a mock telebot Message with variable content."""

@@ -24,3 +24,4 @@
 **/*.egg-info
 **/.coverage
 **/.DS_Store
+**/bot_temp/

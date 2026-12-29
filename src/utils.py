@@ -20,10 +20,9 @@ from config import (
     OVERCAST_HOST,
     POCKETCASTS_HOST,
     POCKETCASTS_SHARE_HOST,
-    PROTECTED_FILES,
     PROXIES,
     SRT_MIME_TYPE,
-    UUID_RE,
+    TEMP_DIR,
     YT_HOSTS,
 )
 
@@ -35,6 +34,7 @@ logger = logging.getLogger(__name__)
 # `classify_url` kinds summarized from audio rather than parsed as a webpage.
 PODCAST_KINDS = frozenset({"overcast", "pocketcasts", "apple_podcasts"})
 MEDIA_KINDS = PODCAST_KINDS | {"youtube"}
+_UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 
 
 def proxy_rotation() -> Iterator[str]:
@@ -99,8 +99,8 @@ def _is_pocketcasts_episode_path(segments: list[str]) -> bool:
     return (
         len(segments) == 5  # noqa: PLR2004
         and segments[0] == "podcast"
-        and bool(UUID_RE.fullmatch(segments[2]))
-        and bool(UUID_RE.fullmatch(segments[4]))
+        and bool(_UUID_RE.fullmatch(segments[2]))
+        and bool(_UUID_RE.fullmatch(segments[4]))
     )
 
 
@@ -234,8 +234,9 @@ def srt_to_text(raw: bytes) -> str:
 
 
 def generate_temporary_name(ext: str = "") -> str:
-    """Generate a UUID filename, with `ext` appended when given."""
-    return f"{uuid4()!s}{ext}"
+    """Return a new UUID path in `TEMP_DIR`, with `ext` appended when given."""
+    TEMP_DIR.mkdir(exist_ok=True)
+    return str(TEMP_DIR / f"{uuid4()!s}{ext}")
 
 
 def compress_audio(input_file: str, output_file: str) -> None:
@@ -268,21 +269,18 @@ def compress_audio(input_file: str, output_file: str) -> None:
 
 
 def clean_up(file: str | None = None, all_downloads: bool = False) -> None:
-    """Remove `file`, or sweep the working directory when `all_downloads` is set.
+    """Remove `file`, or every file in `TEMP_DIR` when `all_downloads` is set.
 
-    The sweep unlinks every regular file in the CWD, not only downloads. Both paths
-    skip `config.PROTECTED_FILES`, the startup snapshot — in PROD the container's
-    CWD is `src/`, so that snapshot covers the source tree. The sweep logs a file it
-    cannot remove and goes on.
+    The sweep logs a file it cannot remove and goes on.
     """
     if all_downloads:
-        for file_name in Path.cwd().iterdir():
-            if file_name.is_file() and file_name.name not in PROTECTED_FILES:
+        for file_name in TEMP_DIR.glob("*"):
+            if file_name.is_file():
                 try:
                     Path.unlink(file_name)
                 except OSError:
                     logger.exception("Failed to remove temp file %s", file_name.name)
     elif file is not None:
         file_path = Path(file)
-        if file_path.is_file() and file_path.name not in PROTECTED_FILES:
+        if file_path.is_file():
             Path.unlink(file_path)

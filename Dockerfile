@@ -49,7 +49,7 @@ ENV SENTRY_ENVIRONMENT=${ENV} \
     LANGFUSE_TRACING_ENVIRONMENT=prod
 WORKDIR /app
 RUN apk add --no-cache ffmpeg deno
-# The bot downloads into its CWD; everything it runs stays root-owned.
+# The bot creates its temp directory in its CWD; everything it runs stays root-owned.
 RUN adduser -D -u 1000 -s /sbin/nologin bot \
     && chown bot:bot /app
 COPY --from=deps /opt/python /opt/python

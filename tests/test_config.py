@@ -7,7 +7,6 @@ from pathlib import Path
 from textwrap import dedent
 
 import config
-from utils import generate_temporary_name
 
 
 def test_proxy_env_parsing_trims_and_drops_empty(monkeypatch):
@@ -121,21 +120,6 @@ def test_langfuse_timeout_defaults_to_30_seconds(monkeypatch, mocker):
         assert client.call_args.kwargs["timeout"] == expected
     mocker.stopall()
     importlib.reload(config)
-
-
-def test_protected_files_leave_out_leftover_temp_files(tmp_path, monkeypatch):
-    """Test the startup snapshot covers source files but not a killed run's temp files."""
-    temp_name = generate_temporary_name()
-    kept = {"main.py", f"{temp_name}-notes.pdf"}
-    for name in (*kept, temp_name, f"{temp_name}.mp3", f"{temp_name}.en.vtt"):
-        (tmp_path / name).touch()
-    try:
-        with monkeypatch.context() as m:
-            m.chdir(tmp_path)
-            importlib.reload(config)
-            assert set(config.PROTECTED_FILES) == kept
-    finally:
-        importlib.reload(config)
 
 
 def test_model_registry_labels_are_unique():

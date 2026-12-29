@@ -1,6 +1,5 @@
 import itertools
 import json
-from pathlib import Path
 
 import pytest
 from curl_cffi import CurlOpt
@@ -47,18 +46,25 @@ def downloader():
     return Downloader("TEST_TOKEN")
 
 
-def _arrange_failing_yt_download(mocker, unlink_side_effect=None):
+def _arrange_failing_yt_download(mocker, temp_dir):
     """Drive download_yt to a DownloadError on both attempts, leaving one partial.
 
-    The temp name is pinned so the glob pattern is known ahead of the call, and
+    The temp name is pinned so the partial can be named ahead of the call, and
     the YoutubeDL contexts alternate extract_info/download across both attempts.
 
     Returns:
-        (mock_cwd, partial) — the patched Path.cwd and the leftover file mock.
+        (partial, other) — the leftover file and one from another download.
 
     """
     mock_ydl = mocker.patch("download.YoutubeDL")
-    mocker.patch("download.generate_temporary_name", return_value="temp_yt.mp3")
+    temp_dir.mkdir()
+    partial, other = temp_dir / "temp_yt.part", temp_dir / "other.mp3"
+    partial.touch()
+    other.touch()
+    mocker.patch(
+        "download.generate_temporary_name",
+        return_value=str(temp_dir / "temp_yt"),
+    )
     mocker.patch("time.sleep")  # suppress tenacity wait between retries
 
     info_ydl = mocker.MagicMock()
@@ -72,11 +78,7 @@ def _arrange_failing_yt_download(mocker, unlink_side_effect=None):
         mocker.MagicMock(__enter__=mocker.MagicMock(return_value=download_ydl)),
     ]
 
-    partial = mocker.MagicMock(spec=Path)
-    partial.unlink.side_effect = unlink_side_effect
-    mock_cwd = mocker.patch("download.Path.cwd")
-    mock_cwd.return_value.glob.return_value = [partial]
-    return mock_cwd, partial
+    return partial, other
 
 
 def test_download_tg_happy_path(mocker, downloader):
@@ -178,7 +180,7 @@ def test_download_yt_happy_path(mocker, downloader):
     result = downloader.download_yt("https://youtube.com/watch?v=123", proxy_rotation())
 
     assert result.endswith(".mp3")
-    output_stem = result.split(".", maxsplit=1)[0]
+    output_stem = result.removesuffix(".mp3")
     info_ydl.extract_info.assert_called_once_with(
         "https://youtube.com/watch?v=123",
         download=False,
@@ -214,24 +216,34 @@ def test_download_yt_extract_info_returns_none(mocker, downloader):
         downloader.download_yt("https://youtube.com/watch?v=123", proxy_rotation())
 
 
-def test_download_yt_removes_partials_on_download_error(mocker, downloader):
+def test_download_yt_removes_partials_on_download_error(mocker, downloader, temp_dir):
     """Test download_yt deletes yt-dlp partial files when the download fails."""
-    mock_cwd, partial = _arrange_failing_yt_download(mocker)
+    partial, other = _arrange_failing_yt_download(mocker, temp_dir)
 
     with pytest.raises(RetryError):
         downloader.download_yt("https://youtube.com/watch?v=123", proxy_rotation())
 
-    mock_cwd.return_value.glob.assert_called_with("temp_yt*")
-    partial.unlink.assert_called_with(missing_ok=True)
+    assert not partial.exists()
+    assert other.exists()
 
 
-def test_download_yt_unlink_oserror_does_not_hide_download_error(mocker, downloader):
+def test_download_yt_unlink_oserror_does_not_hide_download_error(
+    mocker,
+    downloader,
+    temp_dir,
+):
     """Test that an OSError from unlink is suppressed and DownloadError still propagates."""
-    _arrange_failing_yt_download(mocker, unlink_side_effect=PermissionError("locked"))
+    _arrange_failing_yt_download(mocker, temp_dir)
+    mock_unlink = mocker.patch(
+        "download.Path.unlink",
+        side_effect=PermissionError("locked"),
+    )
 
     # PermissionError from unlink must not surface; RetryError wraps DownloadError.
     with pytest.raises(RetryError):
         downloader.download_yt("https://youtube.com/watch?v=123", proxy_rotation())
+
+    mock_unlink.assert_called_with(missing_ok=True)
 
 
 def test_download_yt_keeps_file_on_success(mocker, downloader):
@@ -245,12 +257,12 @@ def test_download_yt_keeps_file_on_success(mocker, downloader):
         mocker.MagicMock(__enter__=mocker.MagicMock(return_value=info_ydl)),
         mocker.MagicMock(__enter__=mocker.MagicMock(return_value=download_ydl)),
     ]
-    mock_cwd = mocker.patch("download.Path.cwd")
+    mock_unlink = mocker.patch("download.Path.unlink")
 
     result = downloader.download_yt("https://youtube.com/watch?v=123", proxy_rotation())
 
     assert result.endswith(".mp3")
-    mock_cwd.return_value.glob.assert_not_called()
+    mock_unlink.assert_not_called()
 
 
 def test_choose_yt_audio_format_falls_back_when_no_audio_only_formats(downloader):

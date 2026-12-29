@@ -42,9 +42,8 @@ def _install_mock_ydl(mocker, tmp_path, info, vtt_name, vtt_text, probe_errors=(
 
     Each of `probe_errors` is raised by one probe before `info` is returned.
 
-    Pins the temp basename so the fixture file can be named before the call —
-    YtDlpBackend.fetch never returns it — and points Path.cwd at tmp_path so the
-    production glob and the real clean_up both operate there.
+    Pins the temp path in tmp_path so the fixture file can be named before the
+    call: YtDlpBackend.fetch never returns it.
 
     Returns:
         The list each download() call appends its requested `subtitleslangs` to.
@@ -77,9 +76,11 @@ def _install_mock_ydl(mocker, tmp_path, info, vtt_name, vtt_text, probe_errors=(
             )
             return 0
 
-    mocker.patch("transcription.generate_temporary_name", return_value="fake-uuid")
+    mocker.patch(
+        "transcription.generate_temporary_name",
+        return_value=str(tmp_path / "fake-uuid"),
+    )
     mocker.patch("transcription.YoutubeDL", MockYDL)
-    mocker.patch("transcription.Path.cwd", return_value=tmp_path)
     return download_calls, vtt_path
 
 
@@ -425,9 +426,8 @@ def test_api_fetch_connects_directly_when_no_proxy(mocker):
     mock_ytt.assert_called_once_with()
 
 
-def test_ytdlp_fetch_download_error_logged_and_retried(mocker, tmp_path):
+def test_ytdlp_fetch_download_error_logged_and_retried(mocker):
     """Test YtDlpBackend.fetch retries DownloadError from yt-dlp twice then raises RetryError."""
-    mocker.patch("transcription.Path.cwd", return_value=tmp_path)
     mocker.patch("time.sleep")
     mock_ydl_cls = mocker.patch("transcription.YoutubeDL")
     ctx = mock_ydl_cls.return_value.__enter__.return_value
@@ -451,10 +451,8 @@ def test_ytdlp_fetch_download_error_logged_and_retried(mocker, tmp_path):
 
 def test_ytdlp_fetch_unexpected_error_wrapped_and_retried(
     mocker,
-    tmp_path,
 ):
     """Test YtDlpBackend.fetch wraps non-DownloadError exceptions and retries."""
-    mocker.patch("transcription.Path.cwd", return_value=tmp_path)
     mocker.patch("time.sleep")
     mock_ydl_cls = mocker.patch("transcription.YoutubeDL")
     ctx = mock_ydl_cls.return_value.__enter__.return_value
@@ -476,9 +474,8 @@ def test_ytdlp_fetch_unexpected_error_wrapped_and_retried(
     )
 
 
-def test_ytdlp_fetch_unexpected_error_preserves_cause(mocker, tmp_path):
+def test_ytdlp_fetch_unexpected_error_preserves_cause(mocker):
     """Test YtDlpBackend.fetch preserves original cause through RetryError on exhaustion."""
-    mocker.patch("transcription.Path.cwd", return_value=tmp_path)
     mocker.patch("time.sleep")
     mock_ydl_cls = mocker.patch("transcription.YoutubeDL")
     ctx = mock_ydl_cls.return_value.__enter__.return_value
@@ -499,10 +496,8 @@ def test_ytdlp_fetch_unexpected_error_preserves_cause(mocker, tmp_path):
 
 def test_ytdlp_fetch_probe_download_error_logged_and_retried(
     mocker,
-    tmp_path,
 ):
     """Test YtDlpBackend.fetch retries probe DownloadError twice then raises RetryError."""
-    mocker.patch("transcription.Path.cwd", return_value=tmp_path)
     mocker.patch("time.sleep")
     mock_ydl_cls = mocker.patch("transcription.YoutubeDL")
     ctx = mock_ydl_cls.return_value.__enter__.return_value
@@ -523,10 +518,8 @@ def test_ytdlp_fetch_probe_download_error_logged_and_retried(
 
 def test_ytdlp_fetch_probe_unexpected_error_wrapped_and_retried(
     mocker,
-    tmp_path,
 ):
     """Test YtDlpBackend.fetch wraps and retries unexpected errors from extract_info."""
-    mocker.patch("transcription.Path.cwd", return_value=tmp_path)
     mocker.patch("time.sleep")
     mock_ydl_cls = mocker.patch("transcription.YoutubeDL")
     ctx = mock_ydl_cls.return_value.__enter__.return_value
@@ -565,8 +558,7 @@ def test_ytdlp_fetch_succeeds_on_second_attempt(mocker, tmp_path):
 
     assert result == "Hello"
     assert download_calls == [["en"]]
-    # Real clean_up runs (Path.cwd is patched to tmp_path): the vtt fixture
-    # should be gone rather than merely asserting clean_up was called.
+    # Real clean_up runs: the vtt fixture should be gone.
     assert not vtt_path.exists()
 
 
@@ -714,14 +706,12 @@ def test_ytdlp_fetch_selects_subtitle_track(
 
     assert result == expected_text
     assert download_calls == [expected_langs]
-    # Real clean_up runs (Path.cwd is patched to tmp_path): the vtt fixture
-    # should be gone rather than merely asserting clean_up was called.
+    # Real clean_up runs: the vtt fixture should be gone.
     assert not vtt_path.exists()
 
 
-def test_ytdlp_fetch_no_subtitles_skips_download(mocker, tmp_path):
+def test_ytdlp_fetch_no_subtitles_skips_download(mocker):
     """Test YtDlpBackend.fetch raises without calling download when no subtitles exist."""
-    mocker.patch("transcription.Path.cwd", return_value=tmp_path)
     mock_ydl_cls = mocker.patch("transcription.YoutubeDL")
     ctx = mock_ydl_cls.return_value.__enter__.return_value
     ctx.extract_info.return_value = {"subtitles": {}, "automatic_captions": {}}
@@ -732,9 +722,8 @@ def test_ytdlp_fetch_no_subtitles_skips_download(mocker, tmp_path):
     ctx.download.assert_not_called()
 
 
-def test_ytdlp_fetch_extract_info_none_raises(mocker, tmp_path):
+def test_ytdlp_fetch_extract_info_none_raises(mocker):
     """Test YtDlpBackend.fetch raises when extract_info returns None."""
-    mocker.patch("transcription.Path.cwd", return_value=tmp_path)
     mock_ydl_cls = mocker.patch("transcription.YoutubeDL")
     ctx = mock_ydl_cls.return_value.__enter__.return_value
     ctx.extract_info.return_value = None
@@ -754,8 +743,10 @@ def test_ytdlp_fetch_vtt_read_error_raises_download_error(
     # call, so the name must be known ahead of time (see the comment on
     # test_YtDlpBackend.fetch_succeeds_on_second_attempt for why it can't be
     # obtained after the fact).
-    mocker.patch("transcription.generate_temporary_name", return_value="fake-uuid")
-    mocker.patch("transcription.Path.cwd", return_value=tmp_path)
+    mocker.patch(
+        "transcription.generate_temporary_name",
+        return_value=str(tmp_path / "fake-uuid"),
+    )
     mock_ydl_cls = mocker.patch("transcription.YoutubeDL")
     ctx = mock_ydl_cls.return_value.__enter__.return_value
     ctx.extract_info.return_value = {
@@ -770,21 +761,19 @@ def test_ytdlp_fetch_vtt_read_error_raises_download_error(
     with pytest.raises(DownloadError, match="Failed to read downloaded VTT file"):
         YtDlpBackend().fetch(URL, "test", proxy_rotation())
 
-    # Real clean_up runs (Path.cwd is patched to tmp_path above): the vtt
-    # fixture should be gone rather than merely asserting clean_up was called.
+    # Real clean_up runs: the vtt fixture should be gone.
     assert not vtt_path.exists()
 
 
-def test_ytdlp_fetch_no_vtt_after_download_raises(mocker, tmp_path):
+def test_ytdlp_fetch_no_vtt_after_download_raises(mocker):
     """Test YtDlpBackend.fetch raises when download writes no vtt file."""
-    mocker.patch("transcription.Path.cwd", return_value=tmp_path)
     mock_ydl_cls = mocker.patch("transcription.YoutubeDL")
     ctx = mock_ydl_cls.return_value.__enter__.return_value
     ctx.extract_info.return_value = {
         "subtitles": {"en": [{}]},
         "automatic_captions": {},
     }
-    # download() succeeds but writes nothing to tmp_path
+    # download() succeeds but writes nothing
 
     with pytest.raises(DownloadError, match="No subtitles available via yt-dlp"):
         YtDlpBackend().fetch(URL, "test", proxy_rotation())
@@ -797,8 +786,10 @@ def test_ytdlp_fetch_pins_proxy_across_probe_and_download(
     tmp_path,
 ):
     """Test YtDlpBackend.fetch resolves the proxy once and reuses it for both YoutubeDL instances."""
-    mocker.patch("transcription.generate_temporary_name", return_value="fake-uuid")
-    mocker.patch("transcription.Path.cwd", return_value=tmp_path)
+    mocker.patch(
+        "transcription.generate_temporary_name",
+        return_value=str(tmp_path / "fake-uuid"),
+    )
     mocker.patch("utils.PROXIES", ["http://proxy.example:8080"])
 
     vtt_path = tmp_path / "fake-uuid.en.vtt"
@@ -827,8 +818,7 @@ def test_ytdlp_fetch_pins_proxy_across_probe_and_download(
         pp.get("key") == "FFmpegSubtitlesConvertor" and pp.get("format") == "vtt"
         for pp in download_opts.get("postprocessors", [])
     )
-    # Real clean_up runs (Path.cwd is patched to tmp_path above): the vtt
-    # fixture should be gone rather than merely asserting clean_up was called.
+    # Real clean_up runs: the vtt fixture should be gone.
     assert not vtt_path.exists()
 
 
