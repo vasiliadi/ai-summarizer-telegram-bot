@@ -1,5 +1,6 @@
 import json
 import textwrap
+from pathlib import Path
 
 import httpx2
 import pytest
@@ -70,7 +71,9 @@ def _install_mock_ydl(mocker, tmp_path, info, vtt_name, vtt_text, probe_errors=(
 
         def download(self, url_list: list[str]) -> int:
             download_calls.append(self.opts.get("subtitleslangs", []))
-            vtt_path.write_text(
+            # Like yt-dlp, write where outtmpl points, not where the test looks.
+            written = Path(self.opts["outtmpl"] + vtt_name.removeprefix("fake-uuid"))
+            written.write_text(
                 f"WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n{vtt_text}\n",
                 encoding="utf-8",
             )
