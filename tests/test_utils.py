@@ -211,6 +211,15 @@ def test_clean_up_removes_a_file(tmp_path):
     assert not file.exists()
 
 
+def test_clean_up_accepts_a_file_that_was_never_created(tmp_path):
+    """Test that clean_up does not raise for output a failed ffmpeg never wrote."""
+    file = tmp_path / "missing.ogg"
+
+    clean_up(file=str(file))
+
+    assert not file.exists()
+
+
 def test_clean_up_no_args_is_noop(temp_dir):
     """Test that clean_up() with no arguments removes nothing."""
     temp_dir.mkdir()
