@@ -90,8 +90,12 @@ class Downloader:
     @staticmethod
     def _refuse_live_stream(info: Mapping[str, Any], incomplete: bool) -> None:  # noqa: ARG004
         """Raise on a running live stream; yt-dlp's `match_filter` for every request."""
-        # See architecture.md → *Running live streams are refused*.
-        if info.get("live_status") == "is_live":
+        # A playlist's flat entries (`_type` "url") come here too; see architecture.md →
+        # *Running live streams are refused*.
+        if (
+            info.get("_type", "video") == "video"
+            and info.get("live_status") == "is_live"
+        ):
             msg = "YouTube video is a running live stream."
             raise LiveStreamNotSupportedError(msg)
 

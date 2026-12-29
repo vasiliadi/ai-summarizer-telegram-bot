@@ -292,6 +292,34 @@ def test_download_yt_refuses_running_live_stream(
     assert list(temp_dir.glob("*")) == []
 
 
+def test_download_yt_refuses_playlist_that_starts_with_live_stream(mocker, downloader):
+    """Test a live first entry does not turn the playlist refusal into a live one."""
+    mocker.patch(
+        "yt_dlp.extractor.youtube.YoutubeTabIE._real_extract",
+        return_value={
+            "_type": "playlist",
+            "id": "PL123",
+            "title": "playlist",
+            "entries": [
+                {
+                    "_type": "url",
+                    "ie_key": "Youtube",
+                    "id": "jNQXAC9IVRw",
+                    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                    "title": "stream",
+                    "live_status": "is_live",
+                },
+            ],
+        },
+    )
+
+    with pytest.raises(PlaylistNotSupportedError):
+        downloader.download_yt(
+            "https://www.youtube.com/playlist?list=PL123",
+            proxy_rotation(),
+        )
+
+
 def test_download_yt_removes_partials_on_download_error(mocker, downloader, temp_dir):
     """Test download_yt deletes yt-dlp partial files when the download fails."""
     partial, other = _arrange_failing_yt_download(mocker, temp_dir)
