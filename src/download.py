@@ -37,7 +37,7 @@ from utils import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
     from typing import Any
 
     from telebot.types import File
@@ -86,6 +86,14 @@ class Downloader:
             )
 
         return str(min(audio_only_formats, key=sort_key)["format_id"])
+
+    @staticmethod
+    def _refuse_live_stream(info: Mapping[str, Any], incomplete: bool) -> None:  # noqa: ARG004
+        """Raise on a running live stream; yt-dlp's `match_filter` for every request."""
+        # See architecture.md → *Running live streams are refused*.
+        if info.get("live_status") == "is_live":
+            msg = "YouTube video is a running live stream."
+            raise LiveStreamNotSupportedError(msg)
 
     @classmethod
     def _stream_to_file(  # noqa: C901
@@ -180,6 +188,7 @@ class Downloader:
             "noplaylist": True,
             "extract_flat": "in_playlist",
             "playlist_items": "1",
+            "match_filter": self._refuse_live_stream,
         }
         with YoutubeDL(probe_opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -189,15 +198,12 @@ class Downloader:
         if "entries" in info:
             msg = "YouTube URL is a playlist or a channel."
             raise PlaylistNotSupportedError(msg)
-        # See architecture.md → *Running live streams are refused*.
-        if info.get("live_status") == "is_live":
-            msg = "YouTube video is a running live stream."
-            raise LiveStreamNotSupportedError(msg)
         audio_format = self._choose_yt_audio_format(cast("dict[str, Any]", info))
         ydl_opts: _YoutubeDLOptions = {
             "format": audio_format,
             "outtmpl": output_stem,
             "noplaylist": True,
+            "match_filter": self._refuse_live_stream,
             "nocheckcertificate": False,
             "proxy": proxy,
             "postprocessors": [

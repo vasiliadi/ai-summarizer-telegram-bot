@@ -491,8 +491,8 @@ def test_handle_message_live_stream_not_supported(message_factory, mocker):
 
     fakes.bot.reply_to.assert_called_once_with(
         msg,
-        "This is a live stream that is still running. Send the link again "
-        "after it ends.",
+        "This is a live stream that is still running. After it ends, send a "
+        "direct link to the recording.",
     )
     mock_capture.assert_not_called()
 

@@ -393,7 +393,10 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   reaches it first; a playlist has no subtitles there, so it falls through to `download_yt`.
 - **Running live streams are refused.** yt-dlp records a live stream until it ends, so a 24/7
   stream would hold a worker and fill the disk. `download_yt` raises `LiveStreamNotSupportedError`
-  when the probe's `live_status` is `is_live`; a finished stream downloads like any video.
+  when `live_status` is `is_live`; a finished stream downloads like any video. The check is a
+  `match_filter` on both the probe and the download, because each extracts the link again and a
+  channel's `/live` link can go live in between. For the same reason the reply asks for a direct
+  link to the recording, not for the same link again.
 - **yt-dlp options are typed by `types-yt-dlp`.** Annotate every named options variable
   passed to `YoutubeDL` as `_YoutubeDLOptions`, imported under `TYPE_CHECKING` (the name exists
   only in the stubs); an inline literal is checked through the parameter type. The stubs

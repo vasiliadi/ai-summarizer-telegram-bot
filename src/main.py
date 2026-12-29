@@ -353,8 +353,8 @@ class BotApp:
             logger.warning("YouTube link refused: %s", e)
             self._bot.reply_to(
                 message,
-                "This is a live stream that is still running. Send the link again "
-                "after it ends.",
+                "This is a live stream that is still running. After it ends, send a "
+                "direct link to the recording.",
             )
         except ShareLinkResolveError as e:
             # Not captured: an expected refusal. See architecture.md → *Podcast pages
