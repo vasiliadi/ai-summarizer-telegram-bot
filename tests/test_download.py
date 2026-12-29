@@ -1,20 +1,25 @@
+import itertools
 import json
 from pathlib import Path
 
 import pytest
+from curl_cffi import CurlOpt
 from curl_cffi.requests.exceptions import HTTPError, Timeout
 from tenacity import RetryError
 from yt_dlp.utils import DownloadError
 
 from download import Downloader
-from exceptions import PodcastAudioNotFoundError
+from exceptions import PodcastAudioNotFoundError, PodcastAudioTooLargeError
 from utils import proxy_rotation
+
+PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"], CurlOpt.PROXY: ""}
+OTHER_PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.35"], CurlOpt.PROXY: ""}
 
 
 @pytest.fixture(autouse=True)
 def public_urls(mocker):
     """Treat every audio URL as public, so no test resolves DNS."""
-    return mocker.patch("download.is_public_url", return_value=True)
+    return mocker.patch("download.pin_public_url", return_value=PINS)
 
 
 def _audio_only_info():
@@ -97,6 +102,7 @@ def test_download_tg_happy_path(mocker, downloader):
         verify=True,
         timeout=(30, 120),
         allow_redirects=True,
+        curl_options=None,
     )
     mock_resp.iter_content.assert_called_once_with(chunk_size=8192)
     mock_resp.raise_for_status.assert_called_once()
@@ -589,7 +595,7 @@ def test_download_podcast_refuses_non_public_audio_url(
     public_urls,
 ):
     """Test download_podcast never requests an audio URL on a non-public address."""
-    public_urls.return_value = False
+    public_urls.return_value = None
     page = _page(mocker, b'<audio><source src="http://169.254.169.254/x"></audio>')
     mock_get = mocker.patch("download.requests.get", return_value=page)
     mocker.patch("download.requote_uri", side_effect=lambda x: x)
@@ -600,12 +606,28 @@ def test_download_podcast_refuses_non_public_audio_url(
     mock_get.assert_called_once()
 
 
-def test_stream_to_file_public_only_follows_public_redirects(mocker, downloader):
+@pytest.mark.parametrize(
+    ("location", "final_url", "final_pins"),
+    [
+        ("https://b.link/final.mp3", "https://b.link/final.mp3", OTHER_PINS),
+        ("/final.mp3", "https://a.link/final.mp3", PINS),
+    ],
+    ids=["absolute", "relative"],
+)
+def test_stream_to_file_public_only_follows_public_redirects(
+    mocker,
+    downloader,
+    public_urls,
+    location,
+    final_url,
+    final_pins,
+):
     """Test each audio redirect hop is requested with redirects off, then streamed."""
+    public_urls.side_effect = lambda u: OTHER_PINS if "b.link" in u else PINS
     mock_get = mocker.patch(
         "download.requests.get",
         side_effect=[
-            _audio_response(mocker, status=302, location="/final.mp3"),
+            _audio_response(mocker, status=302, location=location),
             _audio_response(mocker),
         ],
     )
@@ -614,9 +636,32 @@ def test_stream_to_file_public_only_follows_public_redirects(mocker, downloader)
 
     downloader._stream_to_file("https://a.link/ep.mp3", "dest.mp3", public_only=True)
 
-    assert mock_get.call_args_list[1].args[0] == "https://a.link/final.mp3"
+    assert mock_get.call_args_list[1].args[0] == final_url
     assert mock_get.call_args_list[1].kwargs["allow_redirects"] is False
+    assert [c.kwargs["curl_options"] for c in mock_get.call_args_list] == [
+        PINS,
+        final_pins,
+    ]
     mock_open().write.assert_called_once_with(b"audio")
+
+
+def test_stream_to_file_deletes_a_file_over_the_size_limit(
+    mocker,
+    downloader,
+    tmp_path,
+):
+    """Test an endless body is cut off at the limit and leaves no file behind."""
+    mocker.patch.object(Downloader, "_MAX_BYTES", 10)
+    response = _audio_response(mocker)
+    response.iter_content.return_value = itertools.repeat(b"audio")
+    mocker.patch("download.requests.get", return_value=response)
+    dest = tmp_path / "ep.mp3"
+
+    with pytest.raises(PodcastAudioTooLargeError, match="is over"):
+        downloader._stream_to_file("https://a.link/ep.mp3", str(dest), public_only=True)
+
+    assert not dest.exists()
+    response.close.assert_called_once_with()
 
 
 def test_stream_to_file_public_only_refuses_private_redirect(
@@ -625,7 +670,7 @@ def test_stream_to_file_public_only_refuses_private_redirect(
     public_urls,
 ):
     """Test a redirect to an internal address is refused before it is requested."""
-    public_urls.side_effect = lambda u: "10.0.0.1" not in u
+    public_urls.side_effect = lambda u: None if "10.0.0.1" in u else PINS
     mock_get = mocker.patch(
         "download.requests.get",
         return_value=_audio_response(mocker, status=302, location="http://10.0.0.1/"),

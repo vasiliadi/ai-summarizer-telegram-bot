@@ -1,6 +1,9 @@
+import http.server
 import logging
+import threading
 
 import pytest
+from curl_cffi import CurlOpt
 from curl_cffi.requests import exceptions as curl_errors
 from tavily.errors import TimeoutError as TavilyTimeoutError
 from tenacity import RetryError
@@ -19,7 +22,9 @@ from parsing import (
     UrlResolver,
     WebParser,
 )
-from utils import is_public_url
+from utils import pin_public_url
+
+PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"], CurlOpt.PROXY: ""}
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -253,13 +258,13 @@ def test_parse_resolves_url_before_extracting(mocker):
 
 
 # ---------------------------------------------------------------------------
-# is_public_url tests
+# pin_public_url tests
 # ---------------------------------------------------------------------------
 
 
 def test_is_public_returns_false_for_missing_hostname():
-    """is_public_url returns False when the URL has no hostname."""
-    assert is_public_url("https:///path") is False
+    """pin_public_url returns None when the URL has no hostname."""
+    assert pin_public_url("https:///path") is None
 
 
 @pytest.mark.parametrize(
@@ -267,67 +272,67 @@ def test_is_public_returns_false_for_missing_hostname():
     ["gopher://example.com:25/_HELO", "ftp://example.com/", "file:///etc/passwd"],
 )
 def test_is_public_rejects_non_http_schemes(mocker, url):
-    """is_public_url returns False for any scheme other than http(s)."""
+    """pin_public_url returns None for any scheme other than http(s)."""
     mocker.patch(
         "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("93.184.216.34", 0))],
     )
-    assert is_public_url(url) is False
+    assert pin_public_url(url) is None
 
 
 def test_is_public_returns_true_for_public_ip(mocker):
-    """is_public_url returns True when the hostname resolves to a public IP."""
+    """pin_public_url pins the address when the hostname resolves to a public IP."""
     mocker.patch(
         "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("93.184.216.34", 0))],
     )
-    assert is_public_url("https://example.com/article") is True
+    assert pin_public_url("https://example.com/article") == PINS
 
 
 def test_is_public_returns_false_for_private_ip(mocker):
-    """is_public_url returns False when the hostname resolves to a private IP."""
+    """pin_public_url returns None when the hostname resolves to a private IP."""
     mocker.patch(
         "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("192.168.1.1", 0))],
     )
-    assert is_public_url("https://internal.example.com/") is False
+    assert pin_public_url("https://internal.example.com/") is None
 
 
 def test_is_public_returns_false_for_loopback(mocker):
-    """is_public_url returns False for localhost."""
+    """pin_public_url returns None for localhost."""
     mocker.patch(
         "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("127.0.0.1", 0))],
     )
-    assert is_public_url("http://localhost/admin") is False
+    assert pin_public_url("http://localhost/admin") is None
 
 
 def test_is_public_returns_false_for_link_local(mocker):
-    """is_public_url returns False for cloud metadata endpoint."""
+    """pin_public_url returns None for cloud metadata endpoint."""
     mocker.patch(
         "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("169.254.169.254", 0))],
     )
-    assert is_public_url("http://169.254.169.254/latest/meta-data/") is False
+    assert pin_public_url("http://169.254.169.254/latest/meta-data/") is None
 
 
 def test_is_public_returns_false_when_dns_fails(mocker):
-    """is_public_url returns False when DNS resolution raises OSError."""
+    """pin_public_url returns None when DNS resolution raises OSError."""
     mocker.patch("utils.socket.getaddrinfo", side_effect=OSError("NXDOMAIN"))
-    assert is_public_url("https://nonexistent.invalid/") is False
+    assert pin_public_url("https://nonexistent.invalid/") is None
 
 
 def test_is_public_returns_false_on_invalid_idna_hostname(mocker):
-    """is_public_url returns False when getaddrinfo raises UnicodeError (bad IDNA label)."""
+    """pin_public_url returns None when getaddrinfo raises UnicodeError (bad IDNA label)."""
     mocker.patch(
         "utils.socket.getaddrinfo",
         side_effect=UnicodeError("label empty or too long"),
     )
-    assert is_public_url("http://" + "a" * 64 + ".com/") is False
+    assert pin_public_url("http://" + "a" * 64 + ".com/") is None
 
 
 def test_is_public_returns_false_when_any_addr_is_private(mocker):
-    """is_public_url returns False if any resolved address is private (dual-stack)."""
+    """pin_public_url returns None if any resolved address is private (dual-stack)."""
     mocker.patch(
         "utils.socket.getaddrinfo",
         return_value=[
@@ -335,7 +340,67 @@ def test_is_public_returns_false_when_any_addr_is_private(mocker):
             (None, None, None, None, ("10.0.0.1", 0)),
         ],
     )
-    assert is_public_url("https://example.com/") is False
+    assert pin_public_url("https://example.com/") is None
+
+
+@pytest.mark.parametrize(
+    ("url", "port"),
+    [
+        ("http://example.com/", 80),
+        ("https://example.com./", 443),
+        ("https://example.com:8443/", 8443),
+        ("http://example.com:0/", 0),
+    ],
+)
+def test_pin_public_url_pins_every_address_on_the_url_port(mocker, url, port):
+    """pin_public_url lists all checked addresses, IPv6 bracketed, for the URL's port."""
+    mocker.patch(
+        "utils.socket.getaddrinfo",
+        return_value=[
+            (None, None, None, None, ("2606:4700::1111", 0, 0, 0)),
+            (None, None, None, None, ("93.184.216.34", 0)),
+        ],
+    )
+    assert pin_public_url(url) == {
+        CurlOpt.RESOLVE: [f"*:{port}:[2606:4700::1111],93.184.216.34"],
+        CurlOpt.PROXY: "",
+    }
+
+
+@pytest.mark.parametrize(
+    ("address", "public"),
+    [("64:ff9b::a9fe:a9fe", False), ("64:ff9b::5db8:d822", True)],
+    ids=["169.254.169.254", "93.184.216.34"],
+)
+def test_pin_public_url_checks_the_ipv4_inside_a_nat64_address(mocker, address, public):
+    """pin_public_url judges a NAT64 address by the IPv4 address it leads to."""
+    mocker.patch(
+        "utils.socket.getaddrinfo",
+        return_value=[(None, None, None, None, (address, 0, 0, 0))],
+    )
+    assert (pin_public_url("https://example.com/") is not None) is public
+
+
+def test_pin_public_url_looks_up_an_absolute_hostname_unchanged(mocker):
+    """pin_public_url keeps the trailing dot, so no DNS search suffix is tried."""
+    lookup = mocker.patch(
+        "utils.socket.getaddrinfo",
+        return_value=[(None, None, None, None, ("93.184.216.34", 0))],
+    )
+
+    assert pin_public_url("https://example.com./") == PINS
+    assert lookup.call_args.args[0] == "example.com."
+
+
+@pytest.mark.parametrize("url", ["https://./", "https://../", "http://localhost./"])
+def test_pin_public_url_rejects_dotted_local_or_empty_hosts(url):
+    """pin_public_url still refuses dot-only hosts and an absolute localhost."""
+    assert pin_public_url(url) is None
+
+
+def test_pin_public_url_rejects_an_invalid_port():
+    """pin_public_url returns None for a port outside the valid range."""
+    assert pin_public_url("https://example.com:99999/") is None
 
 
 # ---------------------------------------------------------------------------
@@ -359,7 +424,7 @@ def _response(mocker, status_code=200, location=None):
 def test_resolve_follows_redirects_hop_by_hop(mocker):
     """Test resolve follows each hop itself, resolving relative locations."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     # proxy_rotation() reads config.PROXIES, which python-dotenv backfills from the
     # developer's real .env (conftest.py never sets PROXY) — patch it so the
     # test result does not depend on what happens to be in that file.
@@ -388,7 +453,7 @@ def test_resolve_follows_redirects_hop_by_hop(mocker):
 def test_resolve_returns_original_when_no_redirect(mocker):
     """Test resolve returns the input unchanged when there is no redirect."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     mocker.patch("utils.PROXIES", [])
     _patch_get(mocker, return_value=_response(mocker, 200))
 
@@ -400,7 +465,7 @@ def test_resolve_returns_original_when_no_redirect(mocker):
 def test_resolve_stops_at_a_redirect_without_location(mocker):
     """Test resolve treats a redirect status with no Location as the destination."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     mocker.patch("utils.PROXIES", [])
     _patch_get(mocker, return_value=_response(mocker, 302))
 
@@ -410,7 +475,7 @@ def test_resolve_stops_at_a_redirect_without_location(mocker):
 def test_resolve_gives_up_on_a_redirect_loop(mocker, caplog):
     """Test resolve returns the original URL once the request cap is reached."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     mocker.patch("utils.PROXIES", [])
     mock_get = _patch_get(
         mocker,
@@ -428,7 +493,7 @@ def test_resolve_gives_up_on_a_redirect_loop(mocker, caplog):
 def test_resolve_falls_back_to_original_on_error(mocker, caplog):
     """Test resolve returns the original URL once every attempt has dropped."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     mocker.patch("utils.PROXIES", [])
     sleep = mocker.patch("parsing.time.sleep")
     mock_get = _patch_get(mocker, side_effect=curl_errors.SSLError("dropped"))
@@ -455,7 +520,7 @@ def test_resolve_falls_back_to_original_on_error(mocker, caplog):
 def test_resolve_does_not_retry_timeouts_or_other_errors(mocker, error):
     """Test only a dropped connection is retried: a timeout or a bug fails once."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     mocker.patch("utils.PROXIES", [])
     sleep = mocker.patch("parsing.time.sleep")
     mock_get = _patch_get(mocker, side_effect=error)
@@ -468,7 +533,7 @@ def test_resolve_does_not_retry_timeouts_or_other_errors(mocker, error):
 def test_resolve_retries_a_failed_request_through_the_next_proxy(mocker):
     """Test a dropped request is retried via another proxy, not the one that failed."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     mocker.patch(
         "utils.PROXIES",
         ["https://a:1@p1.example:1", "https://a:1@p2.example:1"],
@@ -493,7 +558,7 @@ def test_resolve_retries_a_failed_request_through_the_next_proxy(mocker):
 def test_resolve_retry_resumes_from_the_last_good_hop(mocker):
     """Test a retry after a mid-chain error does not request earlier hops again."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     mocker.patch("utils.PROXIES", [])
     mocker.patch("parsing.time.sleep")
     mock_get = _patch_get(
@@ -520,7 +585,7 @@ def test_resolve_retry_resumes_from_the_last_good_hop(mocker):
 def test_resolve_keeps_the_last_good_hop_when_attempts_run_out(mocker):
     """Test resolve passes on the last hop that passed the guard after all retries."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     mocker.patch("utils.PROXIES", [])
     mocker.patch("parsing.time.sleep")
     _patch_get(
@@ -564,8 +629,8 @@ def test_resolution_flags_only_a_request_error_as_interrupted(
     """Test `interrupted` is set by a request error, not by a finished or blocked chain."""
     resolver = UrlResolver()
     mocker.patch(
-        "parsing.is_public_url",
-        side_effect=lambda u: public or "10.0.0.1" not in u,
+        "parsing.pin_public_url",
+        side_effect=lambda u: PINS if public or "10.0.0.1" not in u else None,
     )
     mocker.patch("utils.PROXIES", [])
     _patch_get(mocker, side_effect=side_effect(mocker))
@@ -578,7 +643,7 @@ def test_resolution_flags_only_a_request_error_as_interrupted(
 def test_resolve_passes_proxy_when_configured(mocker):
     """Test resolve forwards a configured proxy to requests.get."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     mocker.patch("utils.PROXIES", ["https://user:pass@proxy.com:1234"])
     mock_get = _patch_get(mocker, return_value=_response(mocker))
 
@@ -590,7 +655,7 @@ def test_resolve_passes_proxy_when_configured(mocker):
 def test_resolve_omits_proxy_when_none_configured(mocker):
     """Test resolve passes proxy=None when no proxy is set."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     mocker.patch("utils.PROXIES", [])
     mock_get = _patch_get(mocker, return_value=_response(mocker))
 
@@ -599,10 +664,90 @@ def test_resolve_omits_proxy_when_none_configured(mocker):
     assert mock_get.call_args.kwargs["proxy"] is None
 
 
+def test_resolve_connects_only_to_the_checked_addresses(mocker, monkeypatch):
+    """Test real curl uses each hop's pinned address, not DNS or an environment proxy."""
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hosts.append(self.headers["Host"])
+            first = len(hosts) == 1
+            self.send_response(302 if first else 200)
+            if first:
+                self.send_header("Location", f"http://second.invalid:{port}/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    hosts = []
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    mocker.patch(
+        "utils.socket.getaddrinfo",
+        return_value=[(None, None, None, None, ("127.0.0.1", 0))],
+    )
+    mocker.patch("utils._is_global", return_value=True)
+    mocker.patch("utils.PROXIES", [])
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        # .invalid never resolves, so only the pinned address can answer.
+        result = UrlResolver().resolution(f"http://first.invalid:{port}/")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert (result.url, result.interrupted) == (f"http://second.invalid:{port}/", False)
+    assert hosts == [f"first.invalid:{port}", f"second.invalid:{port}"]
+
+
+def test_resolve_pins_each_hop_to_its_own_addresses(mocker):
+    """Test a redirect hop is requested with its own pins, not the previous hop's."""
+    final_pins = {CurlOpt.RESOLVE: ["*:443:93.184.216.35"], CurlOpt.PROXY: ""}
+    mocker.patch(
+        "parsing.pin_public_url",
+        side_effect=lambda u: final_pins if "b.example" in u else PINS,
+    )
+    mocker.patch("utils.PROXIES", [])
+    session = mocker.patch(
+        "parsing.requests.Session",
+    ).return_value.__enter__.return_value
+    responses = iter(
+        [_response(mocker, 302, "https://b.example/final"), _response(mocker)],
+    )
+    used = []
+
+    def get(*_args, **_kwargs):
+        used.append(session.curl_options)
+        return next(responses)
+
+    session.get.side_effect = get
+
+    assert UrlResolver().resolve("https://a.example/x") == "https://b.example/final"
+    assert used == [PINS, final_pins]
+
+
+def test_resolve_does_not_pin_through_a_proxy(mocker):
+    """Test a proxied request carries no pins: the wildcard could match the proxy."""
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
+    mocker.patch("utils.PROXIES", ["https://user:pass@proxy.com:443"])
+    session = mocker.patch(
+        "parsing.requests.Session",
+    ).return_value.__enter__.return_value
+    session.get.return_value = _response(mocker)
+
+    UrlResolver().resolve("https://example.com/article")
+
+    assert session.curl_options == {}
+
+
 def test_resolve_passes_its_timeout(mocker):
     """Test resolve bounds the request with a timeout."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     mocker.patch("utils.PROXIES", [])
     mock_get = _patch_get(mocker, return_value=_response(mocker))
 
@@ -615,8 +760,8 @@ def test_resolve_blocks_non_public_initial_url(mocker, caplog):
     """Test resolve returns the original URL without fetching for a private host."""
     resolver = UrlResolver()
     mocker.patch(
-        "parsing.is_public_url",
-        side_effect=lambda u: u != "http://192.168.1.1/",
+        "parsing.pin_public_url",
+        side_effect=lambda u: None if u == "http://192.168.1.1/" else PINS,
     )
     mock_get = _patch_get(mocker)
 
@@ -632,7 +777,10 @@ def test_resolve_never_requests_a_private_redirect_hop(mocker, caplog):
     """Test a redirect to a private host is refused before that host is requested."""
     resolver = UrlResolver()
     metadata = "http://169.254.169.254/latest/meta-data/"
-    mocker.patch("parsing.is_public_url", side_effect=lambda u: u != metadata)
+    mocker.patch(
+        "parsing.pin_public_url",
+        side_effect=lambda u: None if u == metadata else PINS,
+    )
     mocker.patch("utils.PROXIES", [])
     mock_get = _patch_get(
         mocker,
@@ -650,7 +798,7 @@ def test_resolve_never_requests_a_private_redirect_hop(mocker, caplog):
 def test_resolve_keeps_the_last_good_hop_when_a_later_one_fails(mocker, caplog):
     """Test a failing hop returns the last target that passed the guard."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     mocker.patch("utils.PROXIES", [])
     _patch_get(
         mocker,
@@ -670,7 +818,7 @@ def test_resolve_keeps_the_last_good_hop_when_a_later_one_fails(mocker, caplog):
 def test_resolve_requotes_a_non_ascii_location(mocker):
     """Test a Location with raw non-ASCII characters and spaces is percent-encoded."""
     resolver = UrlResolver()
-    mocker.patch("parsing.is_public_url", return_value=True)
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
     mocker.patch("utils.PROXIES", [])
     mock_get = _patch_get(
         mocker,

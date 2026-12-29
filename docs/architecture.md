@@ -129,11 +129,11 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `container.py` | `Container` + `build_container()` — the composition root; wires every collaborator to `config`'s clients. `Container` carries only the five roots `BotApp` holds (`bot`, `quota_manager`, `tracer`, `user_repo`, `handlers`); the rest of the graph is reached through `handlers`. |
 | `database.py` | `UserRepository` — users table access (SQLAlchemy + Postgres). |
 | `models.py` | `UsersOrm` — the single `users` table (id, approval, per-user settings, `daily_limit`). |
-| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `PodcastAudioNotFoundError` (a `ValueError`), `TranscriptionError`. |
+| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `PodcastAudioNotFoundError` and `PodcastAudioTooLargeError` (both `ValueError`s), `TranscriptionError`. |
 | `config.py` | All third-party clients (by design — see Cross-cutting patterns) + the `MODEL_SPECS` registry, labels, defaults, limits, constants. Side-effectful import (Sentry, logging, env). |
 | `prompts.py` | `PROMPTS` (strategy templates) + `SYSTEM_INSTRUCTION` + `prompt_version` (short hash over both, for trace metadata). |
 | `domain.py` | `PrefixedText` + `format_prefixed_summary` — source-provenance prefixing. `SummarySettings` — the per-request settings every `Summarizer` entry point takes. |
-| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `is_public_url` (the SSRF check), the Pocket Casts URL and episode-list helpers, the SRT helpers (`is_srt_document`, `srt_to_text`), `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
+| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `pin_public_url` (the SSRF check, returning the curl options that pin the checked addresses), the Pocket Casts URL and episode-list helpers, the SRT helpers (`is_srt_document`, `srt_to_text`), `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
 | `scripts/cron.py` | Modal serverless cron — clears the bot's per-user daily request-limit counters (`RPD`) in Valkey at midnight UTC, resetting every user's daily budget. |
 | `scripts/db.py` | Standalone bootstrap script — creates the `users` table via its own `Base`/engine (separate from `src/models.py`); runs `create_all` at import. |
 | `scripts/cloud_session_start.sh` | Claude Code SessionStart hook — in cloud sessions only, runs `uv sync --frozen` and installs pre-commit hooks; see *Cloud Sessions* in `uv-guide.md`. |
@@ -269,7 +269,7 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 - **Retries.** Network/model calls use `tenacity` `@retry`; persistent failure
   surfaces as `RetryError`, which `handle_message` maps to a user-facing
   "try again later" message. Other mapped errors: `LimitExceededError`,
-  `WebParseError`, `SubtitleError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL). All exceptions except `SubtitleError` (see *Subtitle files are summarized as text*) are sent to Sentry via `capture_exception`.
+  `WebParseError`, `SubtitleError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL), `PodcastAudioTooLargeError`, `ShareLinkResolveError`. All exceptions except `SubtitleError` (see *Subtitle files are summarized as text*) and the last two, which are expected refusals, are sent to Sentry via `capture_exception`.
 - **A streamed download's timeout is not a total.** With `stream=True`, curl_cffi's `(connect, read)`
   tuple sets a connect limit plus a stall limit (no bytes for connect + read seconds), never a cap on
   the whole transfer. So `Downloader` retries `Timeout` like a connection error: it means a stuck
@@ -428,11 +428,14 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     publisher's feed, not from the service. `PocketCastsTranscriber._fetch_public` and
     `Downloader._stream_to_file(public_only=True)` follow redirects themselves
     (`allow_redirects=False`, at most `_MAX_REQUESTS` requests), checking every hop with
-    `is_public_url` before requesting it, like `UrlResolver`. A 3xx that cannot be followed
-    (no `Location`, or not a redirect code) is an error, never kept as the file: curl's
+    `pin_public_url` before requesting it and connecting only to the addresses it checked,
+    like `UrlResolver`. A 3xx that cannot be followed (no `Location`, or not a redirect code)
+    is an error, never kept as the file: curl's
     `raise_for_status` accepts 3xx. Audio hosts chain through
     tracking redirects, so checking only the first URL is not enough: the request to a
-    private hop would already have been sent. Pocket Casts UUIDs are lowercased before the
+    private hop would already have been sent. An audio file over 500 MiB
+    (`Downloader._MAX_BYTES`) is deleted and refused with `PodcastAudioTooLargeError`: a streamed request has no total time
+    limit, so an endless body would fill the disk. Pocket Casts UUIDs are lowercased before the
     episode lookup, as the API lists them in lowercase.
 - **Redirects are resolved before parsing, behind an SSRF guard.** `UrlResolver.resolve` sends
   streamed, browser-impersonated GETs on one session through one proxy (bodies never read) and
@@ -440,10 +443,9 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   checking **before** each request that the URL is http(s) and its host resolves only to
   globally routable addresses: a URL that fails is never requested, and the original URL is
   passed on instead. Letting curl follow the
-  chain is **rejected**: it requests every hop before the final URL can be checked. The check
-  resolves DNS locally while the request goes through the proxy, so it does not cover DNS
-  rebinding or the proxy's own network. A dropped connection or a proxy error (curl_cffi
-  `ConnectionError`/`ProxyError`, not a timeout) is retried from the same hop on a new session
+  chain is **rejected**: it requests every hop before the final URL can be checked.
+  A dropped connection or a proxy error (curl_cffi `ConnectionError`/`ProxyError`, not a
+  timeout) is retried from the same hop on a new session
   through the next proxy of `proxy_rotation()`, after `_RETRY_DELAY` (1 s), up to `_ATTEMPTS`
   (3) attempts in all: a proxy that drops the TLS handshake is the usual cause. The proxy only
   changes when two or more are configured. Timeouts are not retried, so a dead site still costs
@@ -451,6 +453,20 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   the traceback and passes on the last hop that passed the check; a chain longer than
   `_MAX_REQUESTS` requests passes on the original URL. Failed requests do not count toward
   that cap.
+- **Checked addresses are pinned.** `pin_public_url` resolves the host once and returns a
+  `CURLOPT_RESOLVE` entry with the addresses it checked, so curl connects to those instead of
+  resolving the name again; otherwise a DNS answer that changes in between (DNS rebinding) would
+  reach an internal host. The name is looked up as written: without its trailing dot, a DNS search
+  list could turn it into another host. The entry's host is `*`, so it holds however curl spells the name; that is
+  correct only because redirects are off and each hop gets its own entry. `UrlResolver` sets it as
+  `session.curl_options` before each request, because `Session.get` rejects a `curl_options`
+  argument although the type stubs allow it. **A proxied request is not pinned**: the proxy
+  resolves the name itself, and `*` could match the proxy's own host. Only `PROXY` counts here:
+  the pins carry an empty `CURLOPT_PROXY`, so a direct request ignores `http_proxy` and
+  `https_proxy`, which would otherwise bypass the pin, or send the proxy login to the target when
+  both use the same port. A NAT64 address (`64:ff9b::/96`) is judged by the IPv4 address inside it,
+  since `is_global` accepts them all. The guard therefore does not
+  cover what the proxy can reach, so do not run the proxy inside the bot's private network.
 - **Exa returns the whole page as plain text.** `ExaBackend` requests
   `text={"verbosity": "compact"}`: no `max_characters` cap and no `include_html_tags`, so the
   summary sees the full article, as with Tavily. A cap cut long articles mid-sentence, and HTML

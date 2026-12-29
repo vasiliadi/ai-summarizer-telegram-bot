@@ -3,6 +3,7 @@ import textwrap
 
 import httpx2
 import pytest
+from curl_cffi import CurlOpt
 from curl_cffi.requests.exceptions import HTTPError as CurlHTTPError
 from defusedxml.ElementTree import ParseError
 from openai import APIError, APIStatusError, OpenAI
@@ -32,6 +33,8 @@ from transcription import (
 from utils import proxy_rotation
 
 URL = "https://www.youtube.com/watch?v=test"
+PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"], CurlOpt.PROXY: ""}
+OTHER_PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.35"], CurlOpt.PROXY: ""}
 
 
 def _install_mock_ydl(mocker, tmp_path, info, vtt_name, vtt_text, probe_errors=()):
@@ -1060,7 +1063,7 @@ def _pc_response(mocker, body=b"", status=200, location=None, content_type=None)
 
 def _mock_pocketcasts(mocker, *bodies):
     """Patch the fetches to answer with `bodies` in order, returning the get mock."""
-    mocker.patch("transcription.is_public_url", return_value=True)
+    mocker.patch("transcription.pin_public_url", return_value=PINS)
     responses = [
         b if not isinstance(b, bytes) else _pc_response(mocker, b) for b in bodies
     ]
@@ -1222,8 +1225,8 @@ def test_pocketcasts_transcript_refuses_non_public_url(mocker):
         _show_notes([{"url": "http://169.254.169.254/latest/meta-data/"}]),
     )
     mocker.patch(
-        "transcription.is_public_url",
-        side_effect=lambda u: "169.254" not in u,
+        "transcription.pin_public_url",
+        side_effect=lambda u: None if "169.254" in u else PINS,
     )
 
     with pytest.raises(FetchTranscriptError, match="not a public address"):
@@ -1232,20 +1235,42 @@ def test_pocketcasts_transcript_refuses_non_public_url(mocker):
     assert get.call_count == 1
 
 
-def test_pocketcasts_transcript_follows_public_redirects(mocker):
+@pytest.mark.parametrize(
+    ("location", "final_url", "final_pins"),
+    [
+        ("https://u/final.vtt", "https://u/final.vtt", OTHER_PINS),
+        ("/final.vtt", "https://t/final.vtt", PINS),
+    ],
+    ids=["absolute", "relative"],
+)
+def test_pocketcasts_transcript_follows_public_redirects(
+    mocker,
+    location,
+    final_url,
+    final_pins,
+):
     """Test a redirect to a public host is followed, each hop with redirects off."""
     get = _mock_pocketcasts(
         mocker,
         _show_notes([{"url": "https://t/ep.vtt"}]),
-        _pc_response(mocker, status=302, location="/final.vtt"),
+        _pc_response(mocker, status=302, location=location),
         _pc_response(mocker, b"WEBVTT"),
+    )
+
+    mocker.patch(
+        "transcription.pin_public_url",
+        side_effect=lambda u: OTHER_PINS if "//u/" in u else PINS,
     )
 
     result = PocketCastsTranscriber().get_transcript(PC_URL)
 
     assert result.text == "WEBVTT"
-    assert get.call_args_list[2].args[0] == "https://t/final.vtt"
+    assert get.call_args_list[2].args[0] == final_url
     assert get.call_args_list[2].kwargs["allow_redirects"] is False
+    assert [c.kwargs["curl_options"] for c in get.call_args_list[1:]] == [
+        PINS,
+        final_pins,
+    ]
 
 
 def test_pocketcasts_transcript_refuses_redirect_to_private_host(mocker):
@@ -1256,8 +1281,8 @@ def test_pocketcasts_transcript_refuses_redirect_to_private_host(mocker):
         _pc_response(mocker, status=302, location="http://10.0.0.1/secret"),
     )
     mocker.patch(
-        "transcription.is_public_url",
-        side_effect=lambda u: "10.0.0.1" not in u,
+        "transcription.pin_public_url",
+        side_effect=lambda u: None if "10.0.0.1" in u else PINS,
     )
 
     with pytest.raises(FetchTranscriptError, match="not a public address"):

@@ -45,7 +45,7 @@ from exceptions import (
 from utils import (
     clean_up,
     generate_temporary_name,
-    is_public_url,
+    pin_public_url,
     pocketcasts_episode,
     pocketcasts_uuids,
 )
@@ -551,7 +551,8 @@ class PocketCastsTranscriber:
         """
         # See architecture.md → *Podcast pages give the audio URL*.
         for _ in range(cls._MAX_REQUESTS):
-            if not is_public_url(url):
+            pins = pin_public_url(url)
+            if pins is None:
                 msg = f"Transcript URL is not a public address: {url}"
                 raise FetchTranscriptError(msg)
             response = curl_requests.get(
@@ -561,6 +562,7 @@ class PocketCastsTranscriber:
                 timeout=cls._TIMEOUT,
                 allow_redirects=False,
                 stream=True,
+                curl_options=pins,
             )
             try:
                 if 300 <= response.status_code < 400:  # noqa: PLR2004

@@ -23,10 +23,10 @@ from tenacity import (
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
-from exceptions import PodcastAudioNotFoundError
+from exceptions import PodcastAudioNotFoundError, PodcastAudioTooLargeError
 from utils import (
     generate_temporary_name,
-    is_public_url,
+    pin_public_url,
     pocketcasts_episode,
     pocketcasts_uuids,
 )
@@ -47,6 +47,7 @@ class Downloader:
     """Downloads media from YouTube, podcast services, and Telegram."""
 
     _MAX_REQUESTS: ClassVar[int] = 10
+    _MAX_BYTES: ClassVar[int] = 500 * 1024 * 1024
     _REDIRECT_CODES: ClassVar[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
 
     def __init__(self, tg_api_token: str) -> None:
@@ -82,7 +83,7 @@ class Downloader:
         return str(min(audio_only_formats, key=sort_key)["format_id"])
 
     @classmethod
-    def _stream_to_file(
+    def _stream_to_file(  # noqa: C901
         cls,
         url: str,
         dest: str,
@@ -93,11 +94,12 @@ class Downloader:
         """GET `url` and stream the body to `dest` in 8 KB chunks.
 
         With `public_only`, redirects are followed one hop at a time and every hop
-        must pass `is_public_url` before it is requested.
+        must pass `pin_public_url` before it is requested.
         """
         # See architecture.md → *Podcast pages give the audio URL*.
         for _ in range(cls._MAX_REQUESTS):
-            if public_only and not is_public_url(url):
+            pins = pin_public_url(url) if public_only else None
+            if public_only and pins is None:
                 msg = "Audio URL is not a public address."
                 raise PodcastAudioNotFoundError(msg)
             r = requests.get(
@@ -107,6 +109,7 @@ class Downloader:
                 verify=True,
                 timeout=timeout,
                 allow_redirects=not public_only,
+                curl_options=pins,
             )
             try:
                 if public_only and 300 <= r.status_code < 400:  # noqa: PLR2004
@@ -126,8 +129,14 @@ class Downloader:
                     logger.exception("%s: status code", r.status_code)
                     raise
                 try:
+                    size = 0
                     with Path(dest).open("wb") as f:
                         for chunk in r.iter_content(chunk_size=8192):
+                            size += len(chunk)
+                            if size > cls._MAX_BYTES:
+                                limit = cls._MAX_BYTES // 1024**2
+                                msg = f"The episode's audio is over {limit} MB."
+                                raise PodcastAudioTooLargeError(msg)  # noqa: TRY301
                             if chunk:
                                 f.write(chunk)
                 except Exception:
@@ -205,6 +214,7 @@ class Downloader:
         Raises:
             PodcastAudioNotFoundError: If the page or feed gives no audio URL, or
                 the audio URL or one of its redirects is not a public address.
+            PodcastAudioTooLargeError: If the audio is over `_MAX_BYTES`.
             TypeError: If the audio URL found is not a string.
             HTTPError: If the HTTP request fails.
             RetryError: If SSL/connection/timeout failures persist after retries.

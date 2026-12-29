@@ -27,6 +27,10 @@ class PodcastAudioNotFoundError(ValueError):
     """Exception raised when a podcast page or feed gives no usable audio URL."""
 
 
+class PodcastAudioTooLargeError(ValueError):
+    """Exception raised when a podcast episode's audio is over the size limit."""
+
+
 class TranscriptionError(Exception):
     """Exception raised when a transcription fails or returns invalid output."""
 
