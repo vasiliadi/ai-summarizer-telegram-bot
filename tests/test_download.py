@@ -8,7 +8,11 @@ from tenacity import RetryError
 from yt_dlp.utils import DownloadError
 
 from download import Downloader
-from exceptions import PodcastAudioNotFoundError, PodcastAudioTooLargeError
+from exceptions import (
+    PlaylistNotSupportedError,
+    PodcastAudioNotFoundError,
+    PodcastAudioTooLargeError,
+)
 from utils import proxy_rotation
 
 PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"], CurlOpt.PROXY: ""}
@@ -185,11 +189,20 @@ def test_download_yt_happy_path(mocker, downloader):
         "https://youtube.com/watch?v=123",
         download=False,
     )
-    mock_ydl.assert_any_call({"proxy": mocker.ANY, "nocheckcertificate": False})
+    mock_ydl.assert_any_call(
+        {
+            "proxy": mocker.ANY,
+            "nocheckcertificate": False,
+            "noplaylist": True,
+            "extract_flat": "in_playlist",
+            "playlist_items": "1",
+        },
+    )
     mock_ydl.assert_any_call(
         {
             "format": "139",
             "outtmpl": output_stem,
+            "noplaylist": True,
             "nocheckcertificate": False,
             "proxy": mocker.ANY,
             "postprocessors": [
@@ -214,6 +227,22 @@ def test_download_yt_extract_info_returns_none(mocker, downloader):
 
     with pytest.raises(RetryError):
         downloader.download_yt("https://youtube.com/watch?v=123", proxy_rotation())
+
+
+def test_download_yt_refuses_playlist(mocker, downloader):
+    """Test a playlist or channel is refused after one probe, with no download."""
+    mock_ydl = mocker.patch("download.YoutubeDL")
+    ydl = mock_ydl.return_value.__enter__.return_value
+    ydl.extract_info.return_value = {"_type": "playlist", "entries": []}
+
+    with pytest.raises(PlaylistNotSupportedError):
+        downloader.download_yt(
+            "https://youtube.com/playlist?list=PL123",
+            proxy_rotation(),
+        )
+
+    ydl.extract_info.assert_called_once()
+    ydl.download.assert_not_called()
 
 
 def test_download_yt_removes_partials_on_download_error(mocker, downloader, temp_dir):

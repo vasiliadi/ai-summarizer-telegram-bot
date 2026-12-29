@@ -23,7 +23,11 @@ from tenacity import (
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
-from exceptions import PodcastAudioNotFoundError, PodcastAudioTooLargeError
+from exceptions import (
+    PlaylistNotSupportedError,
+    PodcastAudioNotFoundError,
+    PodcastAudioTooLargeError,
+)
 from utils import (
     generate_temporary_name,
     pin_public_url,
@@ -160,21 +164,34 @@ class Downloader:
         """Download a YouTube video's audio as MP3, returning the temp file path.
 
         Raises:
+            PlaylistNotSupportedError: If the URL is a playlist or a channel.
             RetryError: If the download fails after 2 retry attempts.
 
         """
         output_stem = generate_temporary_name()
         temporary_file_name = f"{output_stem}.mp3"
         proxy = next(proxies)
-        with YoutubeDL({"proxy": proxy, "nocheckcertificate": False}) as ydl:
+        # See architecture.md → *YouTube playlists are refused*.
+        probe_opts: _YoutubeDLOptions = {
+            "proxy": proxy,
+            "nocheckcertificate": False,
+            "noplaylist": True,
+            "extract_flat": "in_playlist",
+            "playlist_items": "1",
+        }
+        with YoutubeDL(probe_opts) as ydl:
             info = ydl.extract_info(url, download=False)
         if info is None:
             msg = "Failed to extract info from YouTube URL."
             raise DownloadError(msg)
+        if "entries" in info:
+            msg = "YouTube URL is a playlist or a channel."
+            raise PlaylistNotSupportedError(msg)
         audio_format = self._choose_yt_audio_format(cast("dict[str, Any]", info))
         ydl_opts: _YoutubeDLOptions = {
             "format": audio_format,
             "outtmpl": output_stem,
+            "noplaylist": True,
             "nocheckcertificate": False,
             "proxy": proxy,
             "postprocessors": [

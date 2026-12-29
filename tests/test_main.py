@@ -7,6 +7,7 @@ from tenacity import RetryError
 import main as main_module
 from exceptions import (
     LimitExceededError,
+    PlaylistNotSupportedError,
     PodcastAudioNotFoundError,
     PodcastAudioTooLargeError,
     ShareLinkResolveError,
@@ -445,6 +446,30 @@ def test_handle_message_podcast_audio_too_large(message_factory, mocker):
     fakes.bot.reply_to.assert_called_once_with(
         msg,
         "The episode's audio is over 500 MB. That is too large to summarize.",
+    )
+    mock_capture.assert_not_called()
+
+
+def test_handle_message_playlist_not_supported(message_factory, mocker):
+    """Test a refused playlist link is explained and kept out of Sentry events."""
+    msg = message_factory(
+        content_type="text",
+        text="https://www.youtube.com/playlist?list=PL123",
+    )
+    app, fakes = make_app(mocker)
+    mock_capture = mocker.patch("main.capture_exception")
+    fakes.user_repo.select_user.return_value = mocker.MagicMock(approved=True)
+    mocker.patch.object(
+        app,
+        "process_message_content",
+        side_effect=PlaylistNotSupportedError("playlist"),
+    )
+
+    app.handle_message(msg)
+
+    fakes.bot.reply_to.assert_called_once_with(
+        msg,
+        "This link is a playlist or a channel. Send a link to a single video.",
     )
     mock_capture.assert_not_called()
 
