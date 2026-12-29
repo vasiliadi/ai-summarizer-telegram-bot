@@ -87,7 +87,7 @@ def test_sentry_receives_no_url_secrets(mocker, hooks, leaks):
     The client without hooks is the control: it does leak, so the test can tell.
     """
     # Built here: events quote this file's source lines, which must not match.
-    secret = "secret".upper()
+    marker = "marker".upper()
     sent = []
 
     class CollectingTransport(Transport):
@@ -108,24 +108,24 @@ def test_sentry_receives_no_url_secrets(mocker, hooks, leaks):
     )
     session = requests.Session()
     session.trust_env = False  # an environment proxy would change the error
-    path = f"/bot123:{secret}/sendMessage"
+    path = f"/bot123:{marker}/sendMessage"
 
     with sentry_sdk.isolation_scope() as scope:
         scope.set_client(client)
         scope.add_breadcrumb(
             type="http",
             data={
-                "url.full": f"https://e.com{path}?t={secret}",
-                "url.query": f"t={secret}",
+                "url.full": f"https://e.com{path}?t={marker}",
+                "url.query": f"t={marker}",
             },
         )
         logging.getLogger("redaction_test").error("Failed: %s", f"https://e.com{path}")
         with pytest.raises(requests.ConnectionError) as exc_info:
-            session.get(f"http://e.com{path}?t={secret}", timeout=1)
+            session.get(f"http://e.com{path}?t={marker}", timeout=1)
         scope.capture_exception(exc_info.value)
         client.flush()
 
     payload = json.dumps(sent)
     assert "Max retries exceeded" in payload
     assert "Failed: https://e.com/bot" in payload
-    assert (secret in payload) is leaks
+    assert (marker in payload) is leaks
