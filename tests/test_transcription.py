@@ -34,6 +34,7 @@ from utils import proxy_rotation
 
 URL = "https://www.youtube.com/watch?v=test"
 PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"], CurlOpt.PROXY: ""}
+OTHER_PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.35"], CurlOpt.PROXY: ""}
 
 
 def _install_mock_ydl(mocker, tmp_path, info, vtt_name, vtt_text, probe_errors=()):
@@ -1234,25 +1235,37 @@ def test_pocketcasts_transcript_refuses_non_public_url(mocker):
     assert get.call_count == 1
 
 
-def test_pocketcasts_transcript_follows_public_redirects(mocker):
+@pytest.mark.parametrize(
+    ("location", "final_url", "final_pins"),
+    [
+        ("https://u/final.vtt", "https://u/final.vtt", OTHER_PINS),
+        ("/final.vtt", "https://t/final.vtt", PINS),
+    ],
+    ids=["absolute", "relative"],
+)
+def test_pocketcasts_transcript_follows_public_redirects(
+    mocker,
+    location,
+    final_url,
+    final_pins,
+):
     """Test a redirect to a public host is followed, each hop with redirects off."""
     get = _mock_pocketcasts(
         mocker,
         _show_notes([{"url": "https://t/ep.vtt"}]),
-        _pc_response(mocker, status=302, location="https://u/final.vtt"),
+        _pc_response(mocker, status=302, location=location),
         _pc_response(mocker, b"WEBVTT"),
     )
 
-    final_pins = {CurlOpt.RESOLVE: ["*:443:93.184.216.35"], CurlOpt.PROXY: ""}
     mocker.patch(
         "transcription.pin_public_url",
-        side_effect=lambda u: final_pins if "//u/" in u else PINS,
+        side_effect=lambda u: OTHER_PINS if "//u/" in u else PINS,
     )
 
     result = PocketCastsTranscriber().get_transcript(PC_URL)
 
     assert result.text == "WEBVTT"
-    assert get.call_args_list[2].args[0] == "https://u/final.vtt"
+    assert get.call_args_list[2].args[0] == final_url
     assert get.call_args_list[2].kwargs["allow_redirects"] is False
     assert [c.kwargs["curl_options"] for c in get.call_args_list[1:]] == [
         PINS,
