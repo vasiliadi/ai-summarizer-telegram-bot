@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import re
 import time
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, ClassVar, cast
@@ -29,7 +28,8 @@ from config import (
 )
 from domain import PrefixedText, Resolution
 from exceptions import WebParseError
-from utils import pin_public_url, proxy_rotation, redact_url
+from redaction import redact_text, redact_url
+from utils import pin_public_url, proxy_rotation
 
 if TYPE_CHECKING:
     from curl_cffi import CurlOpt
@@ -185,8 +185,6 @@ class TavilyBackend(ParserBackend):
     name = "Tavily"
     prefix = "🕸️"
 
-    _URL_RE: ClassVar[re.Pattern[str]] = re.compile(r"https?://\S+", re.IGNORECASE)
-
     def __init__(self, client: TavilyClient) -> None:
         """Store the injected Tavily client."""
         self._client = client
@@ -211,8 +209,7 @@ class TavilyBackend(ParserBackend):
         if not results:
             failed = response.get("failed_results") or []
             # Only the reason: each entry also repeats the URL.
-            reasons = self._URL_RE.sub(
-                lambda match: redact_url(match[0]),
+            reasons = redact_text(
                 "; ".join(str(result.get("error")) for result in failed),
             )
             msg = f"Tavily could not extract content from {redact_url(url)}: {reasons}"

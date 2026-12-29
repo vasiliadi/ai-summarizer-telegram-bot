@@ -42,13 +42,13 @@ from exceptions import (
     TranscriptDownloadError,
     TranscriptionError,
 )
+from redaction import redact_url
 from utils import (
     clean_up,
     generate_temporary_name,
     pin_public_url,
     pocketcasts_episode,
     pocketcasts_uuids,
-    redact_url,
 )
 
 if TYPE_CHECKING:
