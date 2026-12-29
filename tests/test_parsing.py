@@ -1,6 +1,7 @@
 import http.server
 import logging
 import threading
+import traceback
 
 import pytest
 from curl_cffi import CurlOpt
@@ -173,6 +174,105 @@ def test_parse_url_raises_when_both_backends_fail(mocker, caplog):
     assert "Tavily fallback backend also failed" in caplog.text
     assert mock_exa.get_contents.call_count == 2
     assert isinstance(exc_info.value.__cause__, WebParseError)
+
+
+SECRET_URL = "https://user:s3cr3t@example.com/a?token=s3cr3t#s3cr3t"
+
+
+@pytest.mark.parametrize(
+    ("exa_text", "tavily_response", "blocked"),
+    [
+        (
+            None,
+            {
+                "results": [],
+                "failed_results": [
+                    {"url": SECRET_URL, "error": f"Failed to fetch {SECRET_URL}"},
+                ],
+            },
+            False,
+        ),
+        ("", {"results": [{"raw_content": ""}]}, False),
+        ("text", {"results": [{"raw_content": "text"}]}, True),
+    ],
+    ids=["no results", "empty content", "block page"],
+)
+def test_parse_url_failure_carries_no_url_secrets(
+    mocker,
+    caplog,
+    exa_text,
+    tavily_response,
+    blocked,
+):
+    """Test the exception chain and the logs, both sent to Sentry, hold no secret."""
+    mocker.patch("time.sleep")
+    detector = mocker.Mock()
+    detector.is_blocked.return_value = blocked
+    parser, mock_exa, mock_tavily = _make_parser(mocker, detector)
+    mock_exa.get_contents.return_value = mocker.Mock(
+        results=[] if exa_text is None else [mocker.Mock(text=exa_text)],
+    )
+    mock_tavily.extract.return_value = tavily_response
+
+    with (
+        caplog.at_level(logging.DEBUG),
+        pytest.raises(WebParseError) as exc_info,
+    ):
+        parser.parse(SECRET_URL)
+
+    chain = "".join(traceback.format_exception(exc_info.value))
+    assert "https://example.com/a" in chain
+    assert "s3cr3t" not in chain
+    assert "s3cr3t" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    ["blocked", "blocked redirect", "resolved", "too many", "request error"],
+)
+def test_resolve_logs_carry_no_url_secrets(mocker, caplog, outcome):
+    """Test every way a resolution can end logs the URLs without their secrets."""
+    mocker.patch("time.sleep")
+    target = "https://user:s3cr3t@example.org/b?token=s3cr3t"
+    pins = {
+        "blocked": [None],
+        "blocked redirect": [PINS, None],
+    }.get(outcome)
+    mocker.patch(
+        "parsing.pin_public_url",
+        side_effect=pins,
+        return_value=PINS,
+    )
+    targets = {
+        "resolved": [target, None],
+        "request error": curl_errors.ConnectionError("dropped"),
+    }.get(outcome)
+    mocker.patch.object(
+        UrlResolver,
+        "_redirect_target",
+        side_effect=targets,
+        return_value=target,
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="parsing"):
+        UrlResolver().resolve(SECRET_URL)
+
+    assert "https://example.com/a" in caplog.text
+    assert "s3cr3t" not in caplog.text
+
+
+@pytest.mark.parametrize("probability", [0.9, None], ids=["flagged", "failed"])
+def test_block_detector_logs_carry_no_url_secrets(mocker, caplog, probability):
+    """Test the detector logs the URL without its secrets."""
+    response = mocker.Mock()
+    response.json.return_value = {"answers": {"blocked": {"noul": probability}}}
+    mocker.patch("parsing.requests.post", return_value=response)
+
+    with caplog.at_level(logging.DEBUG, logger="parsing"):
+        BlockedPageDetector("key").is_blocked("text", SECRET_URL)
+
+    assert "https://example.com/a" in caplog.text
+    assert "s3cr3t" not in caplog.text
 
 
 def test_parse_url_raises_when_tavily_fallback_returns_empty_content(mocker, caplog):

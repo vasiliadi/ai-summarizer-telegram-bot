@@ -15,6 +15,7 @@ from utils import (
     is_srt_document,
     pocketcasts_episode,
     pocketcasts_uuids,
+    redact_url,
     srt_to_text,
 )
 
@@ -277,6 +278,20 @@ def test_clean_up_all_downloads_goes_on_after_a_failure(temp_dir, mocker, caplog
 def test_pin_public_url_rejects_unparseable_authority():
     """Test a bracket-malformed URL is reported as not public instead of raising."""
     assert utils.pin_public_url("https://[") is None
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://example.com/a/b", "https://example.com/a/b"),
+        ("https://example.com/a?token=SECRET#SECRET", "https://example.com/a"),
+        ("https://SECRET:SECRET@example.com:8443/a", "https://example.com:8443/a"),
+        ("https://[SECRET", "<malformed URL>"),
+    ],
+)
+def test_redact_url_keeps_scheme_host_and_path(url, expected):
+    """Test userinfo, query and fragment are dropped, even from a malformed URL."""
+    assert redact_url(url) == expected
 
 
 def test_pocketcasts_uuids_are_lowercased():

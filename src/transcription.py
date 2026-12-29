@@ -48,6 +48,7 @@ from utils import (
     pin_public_url,
     pocketcasts_episode,
     pocketcasts_uuids,
+    redact_url,
 )
 
 if TYPE_CHECKING:
@@ -553,7 +554,7 @@ class PocketCastsTranscriber:
         for _ in range(cls._MAX_REQUESTS):
             pins = pin_public_url(url)
             if pins is None:
-                msg = f"Transcript URL is not a public address: {url}"
+                msg = f"Transcript URL is not a public address: {redact_url(url)}"
                 raise FetchTranscriptError(msg)
             response = curl_requests.get(
                 requote_uri(url),

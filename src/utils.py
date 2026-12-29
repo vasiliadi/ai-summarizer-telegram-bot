@@ -10,7 +10,7 @@ import socket
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 from uuid import uuid4
 
 from curl_cffi import CurlOpt
@@ -51,6 +51,19 @@ def _log_proxy(proxy: str) -> str:
     # host:port only; the URL's userinfo carries the credentials.
     logger.info("Using proxy %s", urlsplit(proxy).netloc.rpartition("@")[2])
     return proxy
+
+
+def redact_url(url: str) -> str:
+    """Return `url` without userinfo, query and fragment, for logs and exceptions.
+
+    See architecture.md → *Logs and exceptions carry redacted URLs*.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "<malformed URL>"
+    host = parts.netloc.rpartition("@")[2]
+    return urlunsplit((parts.scheme, host, parts.path, "", ""))
 
 
 def classify_url(url: str) -> str | None:  # noqa: PLR0911

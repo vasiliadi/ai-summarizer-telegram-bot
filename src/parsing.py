@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, ClassVar, cast
@@ -28,7 +29,7 @@ from config import (
 )
 from domain import PrefixedText, Resolution
 from exceptions import WebParseError
-from utils import pin_public_url, proxy_rotation
+from utils import pin_public_url, proxy_rotation, redact_url
 
 if TYPE_CHECKING:
     from curl_cffi import CurlOpt
@@ -108,10 +109,18 @@ class BlockedPageDetector:
             response.raise_for_status()
             probability = float(response.json()["answers"]["blocked"]["noul"])
         except Exception:  # best-effort: never let detection break parsing
-            logger.warning("Block-page check failed for %s", url, exc_info=True)
+            logger.warning(
+                "Block-page check failed for %s",
+                redact_url(url),
+                exc_info=True,
+            )
             return False
         if probability >= self._THRESHOLD:
-            logger.warning("JEV flagged %s as a block page (p=%.2f)", url, probability)
+            logger.warning(
+                "JEV flagged %s as a block page (p=%.2f)",
+                redact_url(url),
+                probability,
+            )
             return True
         return False
 
@@ -159,12 +168,12 @@ class ExaBackend(ParserBackend):
         )
         results = response.results or []
         if not results:
-            msg = f"Exa could not extract content from {url}"
+            msg = f"Exa could not extract content from {redact_url(url)}"
             logger.warning(msg)
             raise WebParseError(msg)
         content = (results[0].text or "").strip()
         if not content:
-            msg = f"Exa returned empty content for {url}"
+            msg = f"Exa returned empty content for {redact_url(url)}"
             logger.warning(msg)
             raise WebParseError(msg)
         return content
@@ -175,6 +184,8 @@ class TavilyBackend(ParserBackend):
 
     name = "Tavily"
     prefix = "🕸️"
+
+    _URL_RE: ClassVar[re.Pattern[str]] = re.compile(r"https?://\S+", re.IGNORECASE)
 
     def __init__(self, client: TavilyClient) -> None:
         """Store the injected Tavily client."""
@@ -199,12 +210,17 @@ class TavilyBackend(ParserBackend):
         results = response.get("results") or []
         if not results:
             failed = response.get("failed_results") or []
-            msg = f"Tavily could not extract content from {url}: {failed}"
+            # Only the reason: each entry also repeats the URL.
+            reasons = self._URL_RE.sub(
+                lambda match: redact_url(match[0]),
+                "; ".join(str(result.get("error")) for result in failed),
+            )
+            msg = f"Tavily could not extract content from {redact_url(url)}: {reasons}"
             logger.warning(msg)
             raise WebParseError(msg)
         content = (results[0].get("raw_content") or "").strip()
         if not content:
-            msg = f"Tavily returned empty content for {url}"
+            msg = f"Tavily returned empty content for {redact_url(url)}"
             logger.warning(msg)
             raise WebParseError(msg)
         return content
@@ -234,7 +250,7 @@ class UrlResolver:
         """
         pins = pin_public_url(url)
         if pins is None:
-            logger.warning("Blocked non-public URL: %s", url)
+            logger.warning("Blocked non-public URL: %s", redact_url(url))
             return Resolution(url, interrupted=False)
         proxies = proxy_rotation()
         # Every URL that passed the guard, with its pinned addresses, in order.
@@ -251,7 +267,7 @@ class UrlResolver:
                 if not self._retryable(e) or attempt == self._ATTEMPTS:
                     logger.warning(
                         "Could not resolve redirects for %s (attempt %d/%d)",
-                        url,
+                        redact_url(url),
                         attempt,
                         self._ATTEMPTS,
                         exc_info=True,
@@ -262,7 +278,7 @@ class UrlResolver:
                     )
                 logger.warning(
                     "Redirect request for %s failed (attempt %d/%d), retrying: %s: %s",
-                    url,
+                    redact_url(url),
                     attempt,
                     self._ATTEMPTS,
                     type(e).__name__,
@@ -300,18 +316,18 @@ class UrlResolver:
                 if target_pins is None:
                     logger.warning(
                         "Blocked redirect to non-public host: %s -> %s",
-                        url,
-                        target,
+                        redact_url(url),
+                        redact_url(target),
                     )
                     return url
                 hops.append((target, target_pins))
-        logger.warning("Too many redirects for %s", url)
+        logger.warning("Too many redirects for %s", redact_url(url))
         return url
 
     @staticmethod
     def _resolved(url: str, final: str) -> str:
         if final != url:
-            logger.info("Resolved %s -> %s", url, final)
+            logger.info("Resolved %s -> %s", redact_url(url), redact_url(final))
         return final
 
     def _redirect_target(
@@ -363,7 +379,7 @@ class WebParser:
         """
         text = backend.parse(url)
         if self._detector.is_blocked(text, url):
-            msg = f"{backend.name} returned a block page for {url}"
+            msg = f"{backend.name} returned a block page for {redact_url(url)}"
             logger.warning(msg)
             raise WebParseError(msg)
         return PrefixedText(text=text, prefix=backend.prefix)
