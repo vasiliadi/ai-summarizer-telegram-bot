@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import sys
 from dataclasses import dataclass
 from importlib import import_module
@@ -221,9 +222,15 @@ POCKETCASTS_SHARE_HOST = "pca.st"
 APPLE_PODCASTS_HOST = "podcasts.apple.com"
 
 
+UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+
 # For cleanup: snapshot of files present at startup; treated as do-not-delete.
-# In PROD the container's working dir IS src/, so this also covers source files.
-PROTECTED_FILES = os.listdir(Path.cwd())  # noqa: PTH208
+# See architecture.md → *Temp-file hygiene*.
+PROTECTED_FILES = [
+    name
+    for name in os.listdir(Path.cwd())  # noqa: PTH208
+    if not UUID_RE.match(name)
+]
 
 
 # Translation

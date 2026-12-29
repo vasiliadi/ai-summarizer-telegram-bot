@@ -23,6 +23,7 @@ from config import (
     PROTECTED_FILES,
     PROXIES,
     SRT_MIME_TYPE,
+    UUID_RE,
     YT_HOSTS,
 )
 
@@ -34,7 +35,6 @@ logger = logging.getLogger(__name__)
 # `classify_url` kinds summarized from audio rather than parsed as a webpage.
 PODCAST_KINDS = frozenset({"overcast", "pocketcasts", "apple_podcasts"})
 MEDIA_KINDS = PODCAST_KINDS | {"youtube"}
-_UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 
 
 def proxy_rotation() -> Iterator[str]:
@@ -99,8 +99,8 @@ def _is_pocketcasts_episode_path(segments: list[str]) -> bool:
     return (
         len(segments) == 5  # noqa: PLR2004
         and segments[0] == "podcast"
-        and bool(_UUID_RE.fullmatch(segments[2]))
-        and bool(_UUID_RE.fullmatch(segments[4]))
+        and bool(UUID_RE.fullmatch(segments[2]))
+        and bool(UUID_RE.fullmatch(segments[4]))
     )
 
 

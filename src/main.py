@@ -405,9 +405,13 @@ class BotApp:
         )(self.handle_message)
 
     def run(self) -> None:
-        """Start polling Telegram for updates."""
+        """Remove temp files a killed process left, then poll Telegram for updates."""
         # See architecture.md → *Temp-file hygiene*: SIGTERM must reach `shutdown`.
         signal.signal(signal.SIGTERM, signal.default_int_handler)
+        try:
+            clean_up(all_downloads=True)
+        except OSError:
+            logger.warning("Failed to remove leftover temp files", exc_info=True)
         self._bot.infinity_polling(timeout=20)
 
     def shutdown(self) -> None:

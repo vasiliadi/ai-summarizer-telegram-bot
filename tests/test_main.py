@@ -117,9 +117,38 @@ def test_run_starts_infinity_polling(mocker):
     """run() polls Telegram with the fixed 20s timeout."""
     app, fakes = make_app(mocker)
     mocker.patch("main.signal.signal")
+    mocker.patch("main.clean_up")
 
     app.run()
 
+    fakes.bot.infinity_polling.assert_called_once_with(timeout=20)
+
+
+def test_run_sweeps_leftover_temp_files_before_polling(mocker):
+    """run() removes files a killed process left before any handler can start."""
+    app, fakes = make_app(mocker)
+    mocker.patch("main.signal.signal")
+    mock_clean_up = mocker.patch(
+        "main.clean_up",
+        side_effect=lambda **_kwargs: fakes.bot.infinity_polling.assert_not_called(),
+    )
+
+    app.run()
+
+    mock_clean_up.assert_called_once_with(all_downloads=True)
+    fakes.bot.infinity_polling.assert_called_once_with(timeout=20)
+
+
+def test_run_polls_when_the_startup_sweep_fails(mocker, caplog):
+    """A leftover file that cannot be removed is logged and does not stop the bot."""
+    app, fakes = make_app(mocker)
+    mocker.patch("main.signal.signal")
+    mocker.patch("main.clean_up", side_effect=OSError("device busy"))
+
+    with caplog.at_level("WARNING", logger="main"):
+        app.run()
+
+    assert "Failed to remove leftover temp files" in caplog.text
     fakes.bot.infinity_polling.assert_called_once_with(timeout=20)
 
 
@@ -130,6 +159,7 @@ def test_main_shuts_down_after_sigterm_stops_polling(mocker):
     mock_build_app = mocker.patch("main.build_app", return_value=app)
     handlers = {}
     mocker.patch("main.signal.signal", side_effect=handlers.__setitem__)
+    mocker.patch("main.clean_up")
     events = []
 
     def poll(**_kwargs):
@@ -153,6 +183,7 @@ def test_main_shuts_down_on_an_interrupt_outside_polling(mocker):
     mocker.patch("main.build_container")
     mocker.patch("main.build_app", return_value=app)
     mocker.patch("main.signal.signal")
+    mocker.patch("main.clean_up")
     fakes.bot.infinity_polling.side_effect = KeyboardInterrupt
     mock_shutdown = mocker.patch.object(app, "shutdown")
 
@@ -167,6 +198,7 @@ def test_main_shuts_down_when_run_raises(mocker):
     mocker.patch("main.build_container")
     mocker.patch("main.build_app", return_value=app)
     mocker.patch("main.signal.signal")
+    mocker.patch("main.clean_up")
     fakes.bot.infinity_polling.side_effect = RuntimeError("polling died")
     mock_shutdown = mocker.patch.object(app, "shutdown")
 
