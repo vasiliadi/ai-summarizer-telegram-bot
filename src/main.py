@@ -29,6 +29,8 @@ from config import (
 from container import build_container
 from exceptions import (
     LimitExceededError,
+    LiveStreamNotSupportedError,
+    PlaylistNotSupportedError,
     PodcastAudioNotFoundError,
     PodcastAudioTooLargeError,
     ShareLinkResolveError,
@@ -341,6 +343,19 @@ class BotApp:
         except PodcastAudioTooLargeError as e:
             logger.warning("Podcast audio refused: %s", e)
             self._bot.reply_to(message, f"{e} That is too large to summarize.")
+        except PlaylistNotSupportedError as e:
+            logger.warning("YouTube link refused: %s", e)
+            self._bot.reply_to(
+                message,
+                "This link is a playlist or a channel. Send a link to a single video.",
+            )
+        except LiveStreamNotSupportedError as e:
+            logger.warning("YouTube link refused: %s", e)
+            self._bot.reply_to(
+                message,
+                "This is a live stream that is still running. After it ends, send a "
+                "direct link to the recording.",
+            )
         except ShareLinkResolveError as e:
             # Not captured: an expected refusal. See architecture.md → *Podcast pages
             # give the audio URL*.

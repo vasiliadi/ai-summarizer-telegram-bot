@@ -8,7 +8,12 @@ from tenacity import RetryError
 from yt_dlp.utils import DownloadError
 
 from download import Downloader
-from exceptions import PodcastAudioNotFoundError, PodcastAudioTooLargeError
+from exceptions import (
+    LiveStreamNotSupportedError,
+    PlaylistNotSupportedError,
+    PodcastAudioNotFoundError,
+    PodcastAudioTooLargeError,
+)
 from utils import proxy_rotation
 
 PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"], CurlOpt.PROXY: ""}
@@ -185,11 +190,22 @@ def test_download_yt_happy_path(mocker, downloader):
         "https://youtube.com/watch?v=123",
         download=False,
     )
-    mock_ydl.assert_any_call({"proxy": mocker.ANY, "nocheckcertificate": False})
+    mock_ydl.assert_any_call(
+        {
+            "proxy": mocker.ANY,
+            "nocheckcertificate": False,
+            "noplaylist": True,
+            "extract_flat": "in_playlist",
+            "playlist_items": "1",
+            "match_filter": mocker.ANY,
+        },
+    )
     mock_ydl.assert_any_call(
         {
             "format": "139",
             "outtmpl": output_stem,
+            "noplaylist": True,
+            "match_filter": mocker.ANY,
             "nocheckcertificate": False,
             "proxy": mocker.ANY,
             "postprocessors": [
@@ -214,6 +230,94 @@ def test_download_yt_extract_info_returns_none(mocker, downloader):
 
     with pytest.raises(RetryError):
         downloader.download_yt("https://youtube.com/watch?v=123", proxy_rotation())
+
+
+def test_download_yt_refuses_playlist(mocker, downloader):
+    """Test a playlist or channel is refused after one probe, with no download."""
+    mock_ydl = mocker.patch("download.YoutubeDL")
+    ydl = mock_ydl.return_value.__enter__.return_value
+    ydl.extract_info.return_value = {"_type": "playlist", "entries": []}
+
+    with pytest.raises(PlaylistNotSupportedError):
+        downloader.download_yt(
+            "https://youtube.com/playlist?list=PL123",
+            proxy_rotation(),
+        )
+
+    ydl.extract_info.assert_called_once()
+    ydl.download.assert_not_called()
+
+
+@pytest.mark.parametrize("statuses", [["is_live"], ["was_live", "is_live"]])
+def test_download_yt_refuses_running_live_stream(
+    mocker,
+    downloader,
+    temp_dir,
+    statuses,
+):
+    """Test a real YoutubeDL refuses a live stream in the probe and in the download.
+
+    Each request extracts the link again, so it can go live after the probe.
+    """
+    extract = mocker.patch(
+        "yt_dlp.extractor.youtube.YoutubeIE._real_extract",
+        side_effect=[
+            {
+                "id": "jNQXAC9IVRw",
+                "title": "stream",
+                "live_status": status,
+                "formats": [
+                    {
+                        "format_id": "139",
+                        "url": "https://media.invalid/audio",
+                        "ext": "m4a",
+                        "acodec": "mp4a.40.5",
+                        "vcodec": "none",
+                    },
+                ],
+            }
+            for status in statuses
+        ],
+    )
+    transfer = mocker.patch("download.YoutubeDL.dl")
+
+    with pytest.raises(LiveStreamNotSupportedError):
+        downloader.download_yt(
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            proxy_rotation(),
+        )
+
+    assert extract.call_count == len(statuses)
+    transfer.assert_not_called()
+    assert list(temp_dir.glob("*")) == []
+
+
+def test_download_yt_refuses_playlist_that_starts_with_live_stream(mocker, downloader):
+    """Test a live first entry does not turn the playlist refusal into a live one."""
+    mocker.patch(
+        "yt_dlp.extractor.youtube.YoutubeTabIE._real_extract",
+        return_value={
+            "_type": "playlist",
+            "id": "PL123",
+            "title": "playlist",
+            "entries": [
+                {
+                    "_type": "url",
+                    "ie_key": "Youtube",
+                    "id": "jNQXAC9IVRw",
+                    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                    "title": "stream",
+                    "live_status": "is_live",
+                },
+            ],
+        },
+    )
+
+    with pytest.raises(PlaylistNotSupportedError):
+        downloader.download_yt(
+            "https://www.youtube.com/playlist?list=PL123",
+            proxy_rotation(),
+        )
 
 
 def test_download_yt_removes_partials_on_download_error(mocker, downloader, temp_dir):

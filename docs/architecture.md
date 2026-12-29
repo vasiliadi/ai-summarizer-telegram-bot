@@ -129,7 +129,7 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `container.py` | `Container` + `build_container()` — the composition root; wires every collaborator to `config`'s clients. `Container` carries only the five roots `BotApp` holds (`bot`, `quota_manager`, `tracer`, `user_repo`, `handlers`); the rest of the graph is reached through `handlers`. |
 | `database.py` | `UserRepository` — users table access (SQLAlchemy + Postgres). |
 | `models.py` | `UsersOrm` — the single `users` table (id, approval, per-user settings, `daily_limit`). |
-| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `PodcastAudioNotFoundError` and `PodcastAudioTooLargeError` (both `ValueError`s), `TranscriptionError`. |
+| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `PodcastAudioNotFoundError`, `PodcastAudioTooLargeError`, `PlaylistNotSupportedError` and `LiveStreamNotSupportedError` (all `ValueError`s), `TranscriptionError`. |
 | `config.py` | All third-party clients (by design — see Cross-cutting patterns) + the `MODEL_SPECS` registry, labels, defaults, limits, constants. Side-effectful import (Sentry, logging, env). |
 | `prompts.py` | `PROMPTS` (strategy templates) + `SYSTEM_INSTRUCTION` + `prompt_version` (short hash over both, for trace metadata). |
 | `domain.py` | `PrefixedText` + `format_prefixed_summary` — source-provenance prefixing. `SummarySettings` — the per-request settings every `Summarizer` entry point takes. |
@@ -270,7 +270,7 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 - **Retries.** Network/model calls use `tenacity` `@retry`; persistent failure
   surfaces as `RetryError`, which `handle_message` maps to a user-facing
   "try again later" message. Other mapped errors: `LimitExceededError`,
-  `WebParseError`, `SubtitleError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL), `PodcastAudioTooLargeError`, `ShareLinkResolveError`. All exceptions except `SubtitleError` (see *Subtitle files are summarized as text*) and the last two, which are expected refusals, are sent to Sentry via `capture_exception`.
+  `WebParseError`, `SubtitleError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL), `PodcastAudioTooLargeError`, `ShareLinkResolveError`, `PlaylistNotSupportedError`, `LiveStreamNotSupportedError`. All exceptions except `SubtitleError` (see *Subtitle files are summarized as text*) and the last four, which are expected refusals, are sent to Sentry via `capture_exception`.
 - **A streamed download's timeout is not a total.** With `stream=True`, curl_cffi's `(connect, read)`
   tuple sets a connect limit plus a stall limit (no bytes for connect + read seconds), never a cap on
   the whole transfer. So `Downloader` retries `Timeout` like a connection error: it means a stuck
@@ -383,6 +383,20 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   to `False` is **rejected**: it would turn many tolerable downloads into hard failures,
   while the rare truncated file that crashes the ffmpeg fixup is retryable — `download_yt`
   makes at most two attempts on `DownloadError` (`stop_after_attempt(2)`).
+- **YouTube playlists are refused.** `classify_url` calls every https YouTube URL "youtube", so a
+  playlist or channel link reaches `download_yt`, where yt-dlp by default extracts and downloads
+  every video. `noplaylist` alone is not enough: it only picks the video of a `watch?v=…&list=…`
+  link. The probe therefore also sets `extract_flat="in_playlist"` and `playlist_items="1"`, which
+  list one entry without extracting it, and any result with `entries` raises
+  `PlaylistNotSupportedError`, which is not retried. `YtDlpBackend` probes with the same options,
+  because an `embed/videoseries?list=…` link passes for a video with the id "videoseries" and
+  reaches it first; a playlist has no subtitles there, so it falls through to `download_yt`.
+- **Running live streams are refused.** yt-dlp records a live stream until it ends, so a 24/7
+  stream would hold a worker and fill the disk. `download_yt` raises `LiveStreamNotSupportedError`
+  when `live_status` is `is_live`; a finished stream downloads like any video. The check is a
+  `match_filter` on both the probe and the download, because each extracts the link again and a
+  channel's `/live` link can go live in between. For the same reason the reply asks for a direct
+  link to the recording, not for the same link again.
 - **yt-dlp options are typed by `types-yt-dlp`.** Annotate every named options variable
   passed to `YoutubeDL` as `_YoutubeDLOptions`, imported under `TYPE_CHECKING` (the name exists
   only in the stubs); an inline literal is checked through the parameter type. The stubs

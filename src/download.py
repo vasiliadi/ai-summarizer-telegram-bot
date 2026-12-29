@@ -23,7 +23,12 @@ from tenacity import (
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
-from exceptions import PodcastAudioNotFoundError, PodcastAudioTooLargeError
+from exceptions import (
+    LiveStreamNotSupportedError,
+    PlaylistNotSupportedError,
+    PodcastAudioNotFoundError,
+    PodcastAudioTooLargeError,
+)
 from utils import (
     generate_temporary_name,
     pin_public_url,
@@ -32,7 +37,7 @@ from utils import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
     from typing import Any
 
     from telebot.types import File
@@ -81,6 +86,18 @@ class Downloader:
             )
 
         return str(min(audio_only_formats, key=sort_key)["format_id"])
+
+    @staticmethod
+    def _refuse_live_stream(info: Mapping[str, Any], incomplete: bool) -> None:  # noqa: ARG004
+        """Raise on a running live stream; yt-dlp's `match_filter` for every request."""
+        # A playlist's flat entries (`_type` "url") come here too; see architecture.md →
+        # *Running live streams are refused*.
+        if (
+            info.get("_type", "video") == "video"
+            and info.get("live_status") == "is_live"
+        ):
+            msg = "YouTube video is a running live stream."
+            raise LiveStreamNotSupportedError(msg)
 
     @classmethod
     def _stream_to_file(  # noqa: C901
@@ -160,21 +177,37 @@ class Downloader:
         """Download a YouTube video's audio as MP3, returning the temp file path.
 
         Raises:
+            PlaylistNotSupportedError: If the URL is a playlist or a channel.
+            LiveStreamNotSupportedError: If the video is a running live stream.
             RetryError: If the download fails after 2 retry attempts.
 
         """
         output_stem = generate_temporary_name()
         temporary_file_name = f"{output_stem}.mp3"
         proxy = next(proxies)
-        with YoutubeDL({"proxy": proxy, "nocheckcertificate": False}) as ydl:
+        # See architecture.md → *YouTube playlists are refused*.
+        probe_opts: _YoutubeDLOptions = {
+            "proxy": proxy,
+            "nocheckcertificate": False,
+            "noplaylist": True,
+            "extract_flat": "in_playlist",
+            "playlist_items": "1",
+            "match_filter": self._refuse_live_stream,
+        }
+        with YoutubeDL(probe_opts) as ydl:
             info = ydl.extract_info(url, download=False)
         if info is None:
             msg = "Failed to extract info from YouTube URL."
             raise DownloadError(msg)
+        if "entries" in info:
+            msg = "YouTube URL is a playlist or a channel."
+            raise PlaylistNotSupportedError(msg)
         audio_format = self._choose_yt_audio_format(cast("dict[str, Any]", info))
         ydl_opts: _YoutubeDLOptions = {
             "format": audio_format,
             "outtmpl": output_stem,
+            "noplaylist": True,
+            "match_filter": self._refuse_live_stream,
             "nocheckcertificate": False,
             "proxy": proxy,
             "postprocessors": [

@@ -725,6 +725,23 @@ def test_ytdlp_fetch_no_subtitles_skips_download(mocker):
     ctx.download.assert_not_called()
 
 
+def test_ytdlp_fetch_playlist_is_listed_not_extracted(mocker):
+    """Test a playlist (`embed/videoseries`) is probed flat and never downloaded."""
+    mock_ydl_cls = mocker.patch("transcription.YoutubeDL")
+    ctx = mock_ydl_cls.return_value.__enter__.return_value
+    ctx.extract_info.return_value = {"_type": "playlist", "entries": [{}]}
+    url = "https://www.youtube.com/embed/videoseries?list=PL123"
+
+    with pytest.raises(DownloadError, match="No subtitles available via yt-dlp"):
+        YtDlpBackend().fetch(url, "videoseries", proxy_rotation())
+
+    probe_opts = mock_ydl_cls.call_args.args[0]
+    assert probe_opts["extract_flat"] == "in_playlist"
+    assert probe_opts["playlist_items"] == "1"
+    ctx.extract_info.assert_called_once()
+    ctx.download.assert_not_called()
+
+
 def test_ytdlp_fetch_extract_info_none_raises(mocker):
     """Test YtDlpBackend.fetch raises when extract_info returns None."""
     mock_ydl_cls = mocker.patch("transcription.YoutubeDL")

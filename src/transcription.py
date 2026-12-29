@@ -254,9 +254,12 @@ class YtDlpBackend(TranscriptBackend):
         """
         temp_base = Path(generate_temporary_name())
         proxy = next(proxies)
+        # See architecture.md → *YouTube playlists are refused*.
         probe_opts: _YoutubeDLOptions = {
             "proxy": proxy,
             "noplaylist": True,
+            "extract_flat": "in_playlist",
+            "playlist_items": "1",
             "skip_download": True,  # ty: ignore[invalid-argument-type]  # pyrefly: ignore[bad-assignment]
             "quiet": True,
             "nocheckcertificate": False,
