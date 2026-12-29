@@ -42,6 +42,7 @@ from exceptions import (
     TranscriptDownloadError,
     TranscriptionError,
 )
+from redaction import redact_url
 from utils import (
     clean_up,
     generate_temporary_name,
@@ -553,7 +554,7 @@ class PocketCastsTranscriber:
         for _ in range(cls._MAX_REQUESTS):
             pins = pin_public_url(url)
             if pins is None:
-                msg = f"Transcript URL is not a public address: {url}"
+                msg = f"Transcript URL is not a public address: {redact_url(url)}"
                 raise FetchTranscriptError(msg)
             response = curl_requests.get(
                 requote_uri(url),

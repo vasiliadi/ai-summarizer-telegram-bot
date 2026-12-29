@@ -17,6 +17,8 @@ from openai import OpenAI
 from sentry_sdk.integrations.logging import LoggingIntegration
 from tavily import TavilyClient
 
+from redaction import redact_event, redact_log
+
 if TYPE_CHECKING:
     from sentry_sdk._types import DataCollectionUserOptions
 
@@ -34,6 +36,9 @@ sentry_sdk.init(
     dsn=os.environ["SENTRY_DSN"],
     integrations=[LoggingIntegration()],
     data_collection=SENTRY_DATA_COLLECTION,
+    # See architecture.md → *Logs and exceptions carry redacted URLs*.
+    before_send=redact_event,
+    before_send_log=redact_log,
 )
 
 # Logging

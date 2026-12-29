@@ -134,6 +134,7 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `prompts.py` | `PROMPTS` (strategy templates) + `SYSTEM_INSTRUCTION` + `prompt_version` (short hash over both, for trace metadata). |
 | `domain.py` | `PrefixedText` + `format_prefixed_summary` — source-provenance prefixing. `SummarySettings` — the per-request settings every `Summarizer` entry point takes. |
 | `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `pin_public_url` (the SSRF check, returning the curl options that pin the checked addresses), the Pocket Casts URL and episode-list helpers, the SRT helpers (`is_srt_document`, `srt_to_text`), `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
+| `redaction.py` | `redact_url` and `redact_text` for logs and exceptions, and the Sentry hooks built on them (`redact_event`, `redact_log`). Imports nothing from `src/`, so `config.py` can use it. |
 | `scripts/cron.py` | Modal serverless cron — clears the bot's per-user daily request-limit counters (`RPD`) in Valkey at midnight UTC, resetting every user's daily budget. |
 | `scripts/db.py` | Standalone bootstrap script — creates the `users` table via its own `Base`/engine (separate from `src/models.py`); runs `create_all` at import. |
 | `scripts/cloud_session_start.sh` | Claude Code SessionStart hook — in cloud sessions only, runs `uv sync --frozen` and installs pre-commit hooks; see *Cloud Sessions* in `uv-guide.md`. |
@@ -293,6 +294,18 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   names only, and a real request through the `openai` client still leaked the text through
   nested fields. `test_sentry_event_carries_no_subtitle_text` pins this with a real client on
   an HTTP 500, the SDK default as the control that does leak.
+- **Logs and exceptions carry redacted URLs.** Exception messages (the whole `__cause__` chain) reach
+  Sentry, and so do log records at or above `LOG_LEVEL`, while a user's link can hold a token. Pass
+  any URL through `redaction.redact_url` before it enters either: it keeps scheme, host and path, and
+  drops userinfo, path parameters (`;jsessionid=…`), query and fragment. The path stays because
+  failures are not debuggable without it, so a secret in the path is still visible. Tavily's
+  `failed_results` repeat the URL, so only their error text is kept, with any URL in it redacted.
+  Text that libraries write is redacted on the way to Sentry only, by the `before_send` and
+  `before_send_log` hooks in `config.py`; stdout still shows it as is, except the resolver's final
+  traceback, which is redacted because `urljoin` quotes the userinfo it rejects. The hooks also cover the
+  HTTP breadcrumbs the SDK records by default for every `requests` call, whatever `LOG_LEVEL` is:
+  telebot puts the bot token in the path and the message text in the query. Percent-encoded and
+  schemeless URLs in library text are not recognized.
 - **Sentry log collection needs the integration listed.** sentry-sdk 3 no longer enables
   `LoggingIntegration` by default, so `config.py` passes `LoggingIntegration()` to `sentry_sdk.init`;
   without it stdlib `logging` records stop reaching Sentry Logs while error capture keeps working
@@ -394,9 +407,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     (`Resolution.interrupted`, after the retries) the user is asked to try again, whichever hop
     it stopped at; otherwise (a removed episode redirects to its show page, a blocked hop, the
     redirect cap) the reply says the link does not lead to an episode. It is an expected
-    refusal, so `handle_message` logs it as a warning and does not capture it in Sentry: the
-    resolver's URL-bearing log lines would ride along as breadcrumbs, and a URL can hold a token.
-    Its message carries no URL either. An `http://` share link is handled the same way. Falling back to "web" is **rejected**: the share page holds
+    refusal, so `handle_message` logs it as a warning and does not capture it in Sentry. Its
+    message carries no URL. An `http://` share link is handled the same way. Falling back to "web" is **rejected**: the share page holds
     only the show notes, and their summary passed for one of the episode (seen in 2026-12, when
     a proxy dropped the TLS handshake).
     Other `pca.st` links are plain "web" links, resolved by `WebParser.parse` as usual.

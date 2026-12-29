@@ -1215,15 +1215,17 @@ def test_pocketcasts_transcript_refuses_non_public_url(mocker):
     """Test a feed pointing at an internal address is never requested."""
     get = _mock_pocketcasts(
         mocker,
-        _show_notes([{"url": "http://169.254.169.254/latest/meta-data/"}]),
+        _show_notes([{"url": "http://169.254.169.254/latest/meta-data/?t=SECRET"}]),
     )
     mocker.patch(
         "transcription.pin_public_url",
         side_effect=lambda u: None if "169.254" in u else PINS,
     )
 
-    with pytest.raises(FetchTranscriptError, match="not a public address"):
+    with pytest.raises(FetchTranscriptError, match="not a public address") as exc_info:
         PocketCastsTranscriber().get_transcript(PC_URL)
+
+    assert "SECRET" not in str(exc_info.value)
 
     assert get.call_count == 1
 
