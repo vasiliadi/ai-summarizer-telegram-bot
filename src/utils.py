@@ -272,12 +272,16 @@ def clean_up(file: str | None = None, all_downloads: bool = False) -> None:
 
     The sweep unlinks every regular file in the CWD, not only downloads. Both paths
     skip `config.PROTECTED_FILES`, the startup snapshot — in PROD the container's
-    CWD is `src/`, so that snapshot covers the source tree.
+    CWD is `src/`, so that snapshot covers the source tree. The sweep logs a file it
+    cannot remove and goes on.
     """
     if all_downloads:
         for file_name in Path.cwd().iterdir():
             if file_name.is_file() and file_name.name not in PROTECTED_FILES:
-                Path.unlink(file_name)
+                try:
+                    Path.unlink(file_name)
+                except OSError:
+                    logger.exception("Failed to remove temp file %s", file_name.name)
     elif file is not None:
         file_path = Path(file)
         if file_path.is_file() and file_path.name not in PROTECTED_FILES:

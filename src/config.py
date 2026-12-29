@@ -229,7 +229,7 @@ UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECA
 PROTECTED_FILES = [
     name
     for name in os.listdir(Path.cwd())  # noqa: PTH208
-    if not UUID_RE.match(name)
+    if not UUID_RE.fullmatch(name.split(".", maxsplit=1)[0])
 ]
 
 

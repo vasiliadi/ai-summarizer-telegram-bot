@@ -408,17 +408,14 @@ class BotApp:
         """Remove temp files a killed process left, then poll Telegram for updates."""
         # See architecture.md → *Temp-file hygiene*: SIGTERM must reach `shutdown`.
         signal.signal(signal.SIGTERM, signal.default_int_handler)
-        try:
-            clean_up(all_downloads=True)
-        except OSError:
-            logger.warning("Failed to remove leftover temp files", exc_info=True)
+        clean_up(all_downloads=True)
         self._bot.infinity_polling(timeout=20)
 
     def shutdown(self) -> None:
         """Wait for in-flight handlers, remove temp download files and flush the tracer.
 
-        The sweep unlinks files directly, so one `OSError` would otherwise cost
-        every span still buffered in the tracer.
+        A failure before the flush would otherwise cost every span still buffered
+        in the tracer.
         """
         try:
             self._bot.worker_pool.close()

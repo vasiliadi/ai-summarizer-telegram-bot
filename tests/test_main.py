@@ -139,19 +139,6 @@ def test_run_sweeps_leftover_temp_files_before_polling(mocker):
     fakes.bot.infinity_polling.assert_called_once_with(timeout=20)
 
 
-def test_run_polls_when_the_startup_sweep_fails(mocker, caplog):
-    """A leftover file that cannot be removed is logged and does not stop the bot."""
-    app, fakes = make_app(mocker)
-    mocker.patch("main.signal.signal")
-    mocker.patch("main.clean_up", side_effect=OSError("device busy"))
-
-    with caplog.at_level("WARNING", logger="main"):
-        app.run()
-
-    assert "Failed to remove leftover temp files" in caplog.text
-    fakes.bot.infinity_polling.assert_called_once_with(timeout=20)
-
-
 def test_main_shuts_down_after_sigterm_stops_polling(mocker):
     """SIGTERM during polling stops it like Ctrl+C, and main() then runs shutdown."""
     app, fakes = make_app(mocker)
@@ -232,8 +219,7 @@ def test_shutdown_cleans_up_and_flushes_the_tracer(mocker):
 def test_shutdown_flushes_the_tracer_when_the_sweep_fails(mocker):
     """A failing temp-file sweep still lets buffered spans flush.
 
-    clean_up unlinks files directly, so a single OSError would otherwise cost
-    everything the tracer has buffered.
+    An error from the sweep would otherwise cost everything the tracer has buffered.
     """
     app, fakes = make_app(mocker)
     mocker.patch("main.clean_up", side_effect=OSError("device busy"))

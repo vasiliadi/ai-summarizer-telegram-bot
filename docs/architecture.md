@@ -353,18 +353,19 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   `deploy.yml` instead gets from its checkout.
 - **Temp-file hygiene.** Downloads/compression write UUID-named temp files in the CWD; `clean_up`
   removes them, guarded by a `PROTECTED_FILES` snapshot taken at startup, which in PROD covers the
-  source files, since the container's CWD holds them. The snapshot leaves out names that start
-  with a UUID: a killed process (SIGKILL, out of memory) skips `shutdown`, and a container
-  restarted by `restart: always` keeps its disk, so its temp files would otherwise become
-  protected. A new temp file must therefore take its name from `generate_temporary_name`.
+  source files, since the container's CWD holds them. The snapshot leaves out names that are a
+  UUID, alone or followed by a dot: a killed process (SIGKILL, out of memory) skips `shutdown`,
+  and a container restarted by `restart: always` keeps its disk, so its temp files would otherwise
+  become protected. A new temp file must therefore take its name from `generate_temporary_name`.
   `BotApp.run` sweeps such leftovers with `clean_up(all_downloads=True)` before polling, and
-  `shutdown` sweeps again. Docker and hosting platforms stop the container with SIGTERM, whose
-  default action kills Python without running `finally` (and which PID 1 ignores outright), so
-  `BotApp.run` maps it to SIGINT's `KeyboardInterrupt`; telebot's polling catches that, returns,
-  and `shutdown` runs; `main()` suppresses the interrupt when it lands outside `polling()` (such
-  as infinity_polling's retry sleep). `shutdown` first closes telebot's `worker_pool`, which joins
-  each worker after its current message, because the workers are daemon threads and the sweep
-  would otherwise delete their files.
+  `shutdown` sweeps again. Run only one bot per working directory: a second one would delete the
+  files the first is still using. Docker and hosting platforms stop the container with SIGTERM,
+  whose default action kills Python without running `finally` (and which PID 1 ignores outright),
+  so `BotApp.run` maps it to SIGINT's `KeyboardInterrupt`; telebot's polling catches that,
+  returns, and `shutdown` runs; `main()` suppresses the interrupt when it lands outside
+  `polling()` (such as infinity_polling's retry sleep). `shutdown` first closes telebot's
+  `worker_pool`, which joins each worker after its current message, because the workers are daemon
+  threads and the sweep would otherwise delete their files.
 - **Fragmented downloads.** `download_yt` leaves yt-dlp's `skip_unavailable_fragments` at
   its default, so a download missing a few fragments still yields usable audio. Setting it
   to `False` is **rejected**: it would turn many tolerable downloads into hard failures,

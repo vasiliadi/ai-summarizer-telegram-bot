@@ -247,6 +247,34 @@ def test_clean_up_all_downloads(tmp_path, monkeypatch, mocker):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["dir", "protected.py"]
 
 
+def test_clean_up_all_downloads_goes_on_after_a_failure(
+    tmp_path,
+    monkeypatch,
+    mocker,
+    caplog,
+):
+    """Test that a file the sweep cannot remove is logged and the rest are removed."""
+    monkeypatch.chdir(tmp_path)
+    for name in ("a.mp3", "b.mp3", "c.mp3"):
+        (tmp_path / name).touch()
+    mocker.patch("utils.PROTECTED_FILES", [])
+    stuck = next(tmp_path.iterdir()).name  # first in the sweep's own order
+    unlink = utils.Path.unlink
+
+    def fail_on_stuck(path):
+        if path.name == stuck:
+            msg = "device busy"
+            raise OSError(msg)
+        unlink(path)
+
+    mocker.patch("utils.Path.unlink", fail_on_stuck)
+
+    clean_up(all_downloads=True)
+
+    assert [p.name for p in tmp_path.iterdir()] == [stuck]
+    assert f"Failed to remove temp file {stuck}" in caplog.text
+
+
 def test_pin_public_url_rejects_unparseable_authority():
     """Test a bracket-malformed URL is reported as not public instead of raising."""
     assert utils.pin_public_url("https://[") is None
