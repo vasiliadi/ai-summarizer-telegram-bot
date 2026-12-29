@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+import traceback
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, ClassVar, cast
 from urllib.parse import urljoin
@@ -263,11 +264,12 @@ class UrlResolver:
             except Exception as e:  # best-effort: keep the last hop that passed
                 if not self._retryable(e) or attempt == self._ATTEMPTS:
                     logger.warning(
-                        "Could not resolve redirects for %s (attempt %d/%d)",
+                        "Could not resolve redirects for %s (attempt %d/%d)\n%s",
                         redact_url(url),
                         attempt,
                         self._ATTEMPTS,
-                        exc_info=True,
+                        # Not exc_info: urljoin's error can quote the userinfo.
+                        redact_text(traceback.format_exc()),
                     )
                     return Resolution(
                         self._resolved(url, hops[-1][0]),

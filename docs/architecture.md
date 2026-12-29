@@ -301,7 +301,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   failures are not debuggable without it, so a secret in the path is still visible. Tavily's
   `failed_results` repeat the URL, so only their error text is kept, with any URL in it redacted.
   Text that libraries write is redacted on the way to Sentry only, by the `before_send` and
-  `before_send_log` hooks in `config.py`; stdout still shows it as is. The hooks also cover the
+  `before_send_log` hooks in `config.py`; stdout still shows it as is, except the resolver's final
+  traceback, which is redacted because `urljoin` quotes the userinfo it rejects. The hooks also cover the
   HTTP breadcrumbs the SDK records by default for every `requests` call, whatever `LOG_LEVEL` is:
   telebot puts the bot token in the path and the message text in the query. Percent-encoded and
   schemeless URLs in library text are not recognized.

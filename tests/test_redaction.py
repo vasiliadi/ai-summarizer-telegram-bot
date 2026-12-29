@@ -81,7 +81,7 @@ def test_config_passes_the_redaction_hooks_to_sentry(mocker):
         ({"before_send": redact_event, "before_send_log": redact_log}, False),
     ],
 )
-def test_sentry_receives_no_url_secrets(hooks, leaks):
+def test_sentry_receives_no_url_secrets(mocker, hooks, leaks):
     """Test the exception, breadcrumbs and logs of a real client hold no secret.
 
     The client without hooks is the control: it does leak, so the test can tell.
@@ -101,6 +101,13 @@ def test_sentry_receives_no_url_secrets(hooks, leaks):
         data_collection=config.SENTRY_DATA_COLLECTION,
         **hooks,
     )
+    # Fails below `requests`, so the error text is real and no network is used.
+    mocker.patch(
+        "urllib3.util.connection.create_connection",
+        side_effect=ConnectionRefusedError("refused"),
+    )
+    session = requests.Session()
+    session.trust_env = False  # an environment proxy would change the error
     path = f"/bot123:{secret}/sendMessage"
 
     with sentry_sdk.isolation_scope() as scope:
@@ -114,7 +121,7 @@ def test_sentry_receives_no_url_secrets(hooks, leaks):
         )
         logging.getLogger("redaction_test").error("Failed: %s", f"https://e.com{path}")
         with pytest.raises(requests.ConnectionError) as exc_info:
-            requests.get(f"http://127.0.0.1:9{path}?t={secret}", timeout=1)
+            session.get(f"http://e.com{path}?t={secret}", timeout=1)
         scope.capture_exception(exc_info.value)
         client.flush()
 

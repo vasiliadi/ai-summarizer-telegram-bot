@@ -261,6 +261,20 @@ def test_resolve_logs_carry_no_url_secrets(mocker, caplog, outcome):
     assert "s3cr3t" not in caplog.text
 
 
+def test_resolve_redacts_the_traceback_of_a_malformed_redirect(mocker, caplog):
+    """Test the password `urljoin` quotes when it rejects a Location is not logged."""
+    mocker.patch("parsing.pin_public_url", return_value=PINS)
+    location = "https://user:s3cr3t\u2100@example.org/b"
+    _patch_get(mocker, return_value=_response(mocker, 302, location))
+
+    with caplog.at_level(logging.WARNING, logger="parsing"):
+        result = UrlResolver().resolve("https://example.com/a")
+
+    assert result == "https://example.com/a"
+    assert "contains invalid characters under NFKC normalization" in caplog.text
+    assert "s3cr3t" not in caplog.text
+
+
 @pytest.mark.parametrize("probability", [0.9, None], ids=["flagged", "failed"])
 def test_block_detector_logs_carry_no_url_secrets(mocker, caplog, probability):
     """Test the detector logs the URL without its secrets."""
@@ -605,7 +619,11 @@ def test_resolve_falls_back_to_original_on_error(mocker, caplog):
     assert mock_get.call_count == UrlResolver._ATTEMPTS
     assert sleep.call_count == UrlResolver._ATTEMPTS - 1
     # Only the last attempt carries a traceback.
-    assert [r.exc_info is not None for r in caplog.records] == [False, False, True]
+    assert ["Traceback" in r.getMessage() for r in caplog.records] == [
+        False,
+        False,
+        True,
+    ]
 
 
 @pytest.mark.parametrize(
