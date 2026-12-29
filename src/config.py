@@ -221,9 +221,8 @@ POCKETCASTS_SHARE_HOST = "pca.st"
 APPLE_PODCASTS_HOST = "podcasts.apple.com"
 
 
-# For cleanup: snapshot of files present at startup; treated as do-not-delete.
-# In PROD the container's working dir IS src/, so this also covers source files.
-PROTECTED_FILES = os.listdir(Path.cwd())  # noqa: PTH208
+# The bot deletes every file in here. See architecture.md → *Temp-file hygiene*.
+TEMP_DIR = Path("bot_temp")
 
 
 # Translation

@@ -20,9 +20,9 @@ from config import (
     OVERCAST_HOST,
     POCKETCASTS_HOST,
     POCKETCASTS_SHARE_HOST,
-    PROTECTED_FILES,
     PROXIES,
     SRT_MIME_TYPE,
+    TEMP_DIR,
     YT_HOSTS,
 )
 
@@ -234,8 +234,9 @@ def srt_to_text(raw: bytes) -> str:
 
 
 def generate_temporary_name(ext: str = "") -> str:
-    """Generate a UUID filename, with `ext` appended when given."""
-    return f"{uuid4()!s}{ext}"
+    """Return a new UUID path in `TEMP_DIR`, with `ext` appended when given."""
+    TEMP_DIR.mkdir(exist_ok=True)
+    return str(TEMP_DIR / f"{uuid4()!s}{ext}")
 
 
 def compress_audio(input_file: str, output_file: str) -> None:
@@ -268,17 +269,18 @@ def compress_audio(input_file: str, output_file: str) -> None:
 
 
 def clean_up(file: str | None = None, all_downloads: bool = False) -> None:
-    """Remove `file`, or sweep the working directory when `all_downloads` is set.
+    """Remove `file`, or every file in `TEMP_DIR` when `all_downloads` is set.
 
-    The sweep unlinks every regular file in the CWD, not only downloads. Both paths
-    skip `config.PROTECTED_FILES`, the startup snapshot — in PROD the container's
-    CWD is `src/`, so that snapshot covers the source tree.
+    The sweep logs a file it cannot remove and goes on.
     """
     if all_downloads:
-        for file_name in Path.cwd().iterdir():
-            if file_name.is_file() and file_name.name not in PROTECTED_FILES:
-                Path.unlink(file_name)
+        for file_name in TEMP_DIR.glob("*"):
+            if file_name.is_file():
+                try:
+                    Path.unlink(file_name)
+                except OSError:
+                    logger.exception("Failed to remove temp file %s", file_name.name)
     elif file is not None:
         file_path = Path(file)
-        if file_path.is_file() and file_path.name not in PROTECTED_FILES:
+        if file_path.is_file():
             Path.unlink(file_path)

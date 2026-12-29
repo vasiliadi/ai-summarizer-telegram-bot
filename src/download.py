@@ -163,8 +163,8 @@ class Downloader:
             RetryError: If the download fails after 2 retry attempts.
 
         """
-        temporary_file_name = generate_temporary_name(ext=".mp3")
-        output_stem = temporary_file_name.split(".", maxsplit=1)[0]
+        output_stem = generate_temporary_name()
+        temporary_file_name = f"{output_stem}.mp3"
         proxy = next(proxies)
         with YoutubeDL({"proxy": proxy, "nocheckcertificate": False}) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -191,7 +191,8 @@ class Downloader:
                 # yt-dlp leaves partial fragment files (named after output_stem,
                 # with no extension) on disk when a download or post-processing
                 # step fails. Remove them so failed attempts don't accumulate.
-                for leftover in Path.cwd().glob(f"{output_stem}*"):
+                stem = Path(output_stem)
+                for leftover in stem.parent.glob(f"{stem.name}*"):
                     with contextlib.suppress(OSError):
                         leftover.unlink(missing_ok=True)
                 raise

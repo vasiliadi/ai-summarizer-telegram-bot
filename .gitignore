@@ -164,6 +164,7 @@ cython_debug/
 
 # Local
 temp
+bot_temp/
 .DS_Store
 setup.cfg
 poetry.toml

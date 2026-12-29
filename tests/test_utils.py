@@ -1,6 +1,7 @@
 import itertools
 import logging
 import time
+from uuid import UUID
 
 import pytest
 
@@ -121,21 +122,19 @@ def test_classify_url_http_youtube_is_web():
     assert classify_url("http://youtube.com/watch?v=dQw4w9WgXcQ") == "web"
 
 
-def test_generate_temporary_name_no_ext():
-    """Test generating a temporary name without an extension."""
-    name = generate_temporary_name()
-    assert isinstance(name, str)
-    assert len(name) > 0
-    # Should be 36 characters long (standard UUID format)
-    assert len(name) == 36
+def test_generate_temporary_name_no_ext(temp_dir):
+    """Test the name is a UUID in the temp directory, which is created on demand."""
+    path = utils.Path(generate_temporary_name())
+    assert path.parent == temp_dir
+    assert temp_dir.is_dir()
+    assert str(UUID(path.name)) == path.name
 
 
 def test_generate_temporary_name_with_ext():
     """Test generating a temporary name with an extension."""
-    name = generate_temporary_name(".ogg")
-    assert isinstance(name, str)
-    assert name.endswith(".ogg")
-    assert len(name) == 40  # 36 chars UUID + 4 chars extension
+    path = utils.Path(generate_temporary_name(".ogg"))
+    assert path.suffix == ".ogg"
+    assert str(UUID(path.stem)) == path.stem
 
 
 def test_compress_audio_calls_ffmpeg(mocker):
@@ -202,49 +201,77 @@ def test_proxy_rotation_logs_host_without_credentials(mocker, caplog):
     assert "secret" not in caplog.text
 
 
-def test_clean_up_removes_an_unprotected_file(tmp_path, mocker):
-    """Test that clean_up removes a single unprotected file."""
+def test_clean_up_removes_a_file(tmp_path):
+    """Test that clean_up removes the file it is given."""
     file = tmp_path / "temp.mp3"
     file.touch()
-    mocker.patch("utils.PROTECTED_FILES", [])
 
     clean_up(file=str(file))
 
     assert not file.exists()
 
 
-def test_clean_up_keeps_a_protected_file(tmp_path, mocker):
-    """Test that clean_up does not remove a file from the startup snapshot."""
-    file = tmp_path / "utils.py"
-    file.touch()
-    mocker.patch("utils.PROTECTED_FILES", ["utils.py"])
+def test_clean_up_accepts_a_file_that_was_never_created(tmp_path):
+    """Test that clean_up does not raise for output a failed ffmpeg never wrote."""
+    file = tmp_path / "missing.ogg"
 
     clean_up(file=str(file))
 
-    assert file.exists()
+    assert not file.exists()
 
 
-def test_clean_up_no_args_is_noop(tmp_path, monkeypatch):
+def test_clean_up_no_args_is_noop(temp_dir):
     """Test that clean_up() with no arguments removes nothing."""
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "temp.mp3").touch()
+    temp_dir.mkdir()
+    (temp_dir / "temp.mp3").touch()
 
     clean_up()
 
-    assert (tmp_path / "temp.mp3").exists()
+    assert (temp_dir / "temp.mp3").exists()
 
 
-def test_clean_up_all_downloads(tmp_path, monkeypatch, mocker):
-    """Test that the sweep deletes only unprotected regular files in the CWD."""
+def test_clean_up_all_downloads_stays_in_the_temp_dir(tmp_path, monkeypatch, temp_dir):
+    """Test that the sweep never touches the CWD, whatever its files are named."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "temp.mp3").touch()
-    (tmp_path / "protected.py").touch()
-    (tmp_path / "dir").mkdir()
-    mocker.patch("utils.PROTECTED_FILES", ["protected.py"])
+    temp_file = utils.Path(generate_temporary_name(".mp3"))
+    temp_file.touch()
+    (temp_dir / "dir").mkdir()
+    mine = tmp_path / temp_file.name
+    mine.touch()
 
     clean_up(all_downloads=True)
 
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["dir", "protected.py"]
+    assert [p.name for p in temp_dir.iterdir()] == ["dir"]
+    assert mine.exists()
+
+
+def test_clean_up_all_downloads_without_a_temp_dir(temp_dir):
+    """Test that the sweep before the first download has nothing to do."""
+    clean_up(all_downloads=True)
+
+    assert not temp_dir.exists()
+
+
+def test_clean_up_all_downloads_goes_on_after_a_failure(temp_dir, mocker, caplog):
+    """Test that a file the sweep cannot remove is logged and the rest are removed."""
+    temp_dir.mkdir()
+    for name in ("a.mp3", "b.mp3", "c.mp3"):
+        (temp_dir / name).touch()
+    stuck = next(temp_dir.glob("*")).name  # first in the sweep's own order
+    unlink = utils.Path.unlink
+
+    def fail_on_stuck(path):
+        if path.name == stuck:
+            msg = "device busy"
+            raise OSError(msg)
+        unlink(path)
+
+    mocker.patch("utils.Path.unlink", fail_on_stuck)
+
+    clean_up(all_downloads=True)
+
+    assert [p.name for p in temp_dir.iterdir()] == [stuck]
+    assert f"Failed to remove temp file {stuck}" in caplog.text
 
 
 def test_pin_public_url_rejects_unparseable_authority():
