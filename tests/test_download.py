@@ -9,6 +9,7 @@ from yt_dlp.utils import DownloadError
 
 from download import Downloader
 from exceptions import (
+    LiveStreamNotSupportedError,
     PlaylistNotSupportedError,
     PodcastAudioNotFoundError,
     PodcastAudioTooLargeError,
@@ -243,6 +244,30 @@ def test_download_yt_refuses_playlist(mocker, downloader):
 
     ydl.extract_info.assert_called_once()
     ydl.download.assert_not_called()
+
+
+def test_download_yt_refuses_running_live_stream(mocker, downloader):
+    """Test a running live stream is refused after one probe, with no download."""
+    mock_ydl = mocker.patch("download.YoutubeDL")
+    ydl = mock_ydl.return_value.__enter__.return_value
+    ydl.extract_info.return_value = _audio_only_info() | {"live_status": "is_live"}
+
+    with pytest.raises(LiveStreamNotSupportedError):
+        downloader.download_yt("https://youtube.com/watch?v=123", proxy_rotation())
+
+    ydl.extract_info.assert_called_once()
+    ydl.download.assert_not_called()
+
+
+def test_download_yt_accepts_finished_live_stream(mocker, downloader):
+    """Test the recording of a finished live stream is downloaded."""
+    mock_ydl = mocker.patch("download.YoutubeDL")
+    ydl = mock_ydl.return_value.__enter__.return_value
+    ydl.extract_info.return_value = _audio_only_info() | {"live_status": "was_live"}
+
+    downloader.download_yt("https://youtube.com/watch?v=123", proxy_rotation())
+
+    ydl.download.assert_called_once()
 
 
 def test_download_yt_removes_partials_on_download_error(mocker, downloader, temp_dir):

@@ -7,6 +7,7 @@ from tenacity import RetryError
 import main as main_module
 from exceptions import (
     LimitExceededError,
+    LiveStreamNotSupportedError,
     PlaylistNotSupportedError,
     PodcastAudioNotFoundError,
     PodcastAudioTooLargeError,
@@ -470,6 +471,28 @@ def test_handle_message_playlist_not_supported(message_factory, mocker):
     fakes.bot.reply_to.assert_called_once_with(
         msg,
         "This link is a playlist or a channel. Send a link to a single video.",
+    )
+    mock_capture.assert_not_called()
+
+
+def test_handle_message_live_stream_not_supported(message_factory, mocker):
+    """Test a refused live stream is explained and kept out of Sentry events."""
+    msg = message_factory(content_type="text", text="https://youtu.be/123")
+    app, fakes = make_app(mocker)
+    mock_capture = mocker.patch("main.capture_exception")
+    fakes.user_repo.select_user.return_value = mocker.MagicMock(approved=True)
+    mocker.patch.object(
+        app,
+        "process_message_content",
+        side_effect=LiveStreamNotSupportedError("live"),
+    )
+
+    app.handle_message(msg)
+
+    fakes.bot.reply_to.assert_called_once_with(
+        msg,
+        "This is a live stream that is still running. Send the link again "
+        "after it ends.",
     )
     mock_capture.assert_not_called()
 

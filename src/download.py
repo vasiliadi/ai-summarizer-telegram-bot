@@ -24,6 +24,7 @@ from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
 from exceptions import (
+    LiveStreamNotSupportedError,
     PlaylistNotSupportedError,
     PodcastAudioNotFoundError,
     PodcastAudioTooLargeError,
@@ -165,6 +166,7 @@ class Downloader:
 
         Raises:
             PlaylistNotSupportedError: If the URL is a playlist or a channel.
+            LiveStreamNotSupportedError: If the video is a running live stream.
             RetryError: If the download fails after 2 retry attempts.
 
         """
@@ -187,6 +189,10 @@ class Downloader:
         if "entries" in info:
             msg = "YouTube URL is a playlist or a channel."
             raise PlaylistNotSupportedError(msg)
+        # See architecture.md → *Running live streams are refused*.
+        if info.get("live_status") == "is_live":
+            msg = "YouTube video is a running live stream."
+            raise LiveStreamNotSupportedError(msg)
         audio_format = self._choose_yt_audio_format(cast("dict[str, Any]", info))
         ydl_opts: _YoutubeDLOptions = {
             "format": audio_format,
