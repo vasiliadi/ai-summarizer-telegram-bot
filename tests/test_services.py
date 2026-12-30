@@ -432,6 +432,23 @@ def test_check_quota_precheck_consumes_nothing():
     assert quota_manager.get_remaining_quota(user_id=7, daily_limit=3) == 3
 
 
+def test_charge_failure_consumes_without_raising_or_sleeping(mocker):
+    """charge_failure counts a unit, even past both limits, and returns at once."""
+    mock_sleep = mocker.patch("services.time.sleep")
+    limiter = FixedWindowRateLimiter(MemoryStorage())
+    per_minute = parse_rate_limit("1 per minute")
+    quota_manager = QuotaManager(limiter, per_minute)
+
+    quota_manager.charge_failure(user_id=42, daily_limit=2)
+    assert quota_manager.get_remaining_quota(user_id=42, daily_limit=2) == 1
+    assert not limiter.test(per_minute, config.MINUTE_LIMIT_KEY)
+
+    quota_manager.charge_failure(user_id=42, daily_limit=2)
+    quota_manager.charge_failure(user_id=42, daily_limit=2)
+    assert quota_manager.get_remaining_quota(user_id=42, daily_limit=2) == 0
+    mock_sleep.assert_not_called()
+
+
 def test_check_quota_sleeps_when_per_minute_limited(mocker):
     """check_quota sleeps until the window resets and retries the per-minute hit."""
     fixed_now = 1_000_000.0

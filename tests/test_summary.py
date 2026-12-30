@@ -323,6 +323,7 @@ def test_summarize_transcribes_audio_and_summarizes_with_the_users_model(mocker)
         text="Transcription text",
         settings=settings,
     )
+    fakes.quota_manager.charge_failure.assert_not_called()
     fakes.openrouter_files.upload.assert_not_called()
     mock_clean_up.assert_has_calls(
         [
@@ -841,6 +842,10 @@ def test_summarize_cleans_up_telegram_video_when_transcription_fails(mocker, tmp
     assert not downloaded.exists()
     assert not compressed.exists()
     fakes.llm_client.run.assert_not_called()
+    fakes.quota_manager.charge_failure.assert_called_once_with(
+        user_id=SETTINGS.user_id,
+        daily_limit=SETTINGS.daily_limit,
+    )
 
 
 POCKETCASTS_URL = (

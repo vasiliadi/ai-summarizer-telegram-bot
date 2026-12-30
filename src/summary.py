@@ -26,7 +26,7 @@ from config import (
     SRT_MIME_TYPE,
 )
 from domain import format_prefixed_summary
-from exceptions import FetchTranscriptError, SubtitleError
+from exceptions import FetchTranscriptError, SubtitleError, TranscriptionError
 from prompts import PROMPTS
 from utils import (
     PODCAST_KINDS,
@@ -318,7 +318,15 @@ class Summarizer:
         new_file = generate_temporary_name(ext=".ogg")
         try:
             compress_audio(input_file=data, output_file=new_file)
-            transcription = self._audio_transcriber.transcribe(new_file)
+            try:
+                transcription = self._audio_transcriber.transcribe(new_file)
+            except TranscriptionError:
+                # See architecture.md → *Quota model*.
+                self._quota_manager.charge_failure(
+                    user_id=settings.user_id,
+                    daily_limit=settings.daily_limit,
+                )
+                raise
             return format_prefixed_summary(
                 "📝",
                 self.summarize_text(

@@ -267,9 +267,15 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   or not that model is free. Providers bill failed calls, so quota is counted
   per attempt by design — not a double-charge bug. The pre-check calls `limits`' `test()`,
   never `hit(cost=0)`: a zero-cost hit increments nothing, so an exhausted window still
-  compares ≤ the limit and reads as open. A webpage whose parsing ends in `WebParseError` also
-  costs one unit, consumed in `handle_url`: the paid extraction and block-page calls have already
-  run, and `summarize_text`, which consumes the unit of a parsed page, is never reached.
+  compares ≤ the limit and reads as open. A webpage whose parsing fails with any error, or audio
+  whose transcription ends in `TranscriptionError`, never reaches `summarize_text`, which consumes
+  the unit on success, so `charge_failure` consumes one instead. It counts against the daily and
+  per-minute limits but never raises or sleeps: the paid work is over, and waiting would only delay
+  the error reply and hold one of telebot's two worker threads. Audio refused as over the upload cap
+  is charged too, although nothing was sent. OpenRouter does not document whether a failed
+  transcription is billed (checked 2026-12-30). Reserving a unit before the paid work is
+  **rejected**: messages handled at the same moment can overshoot the daily limit, but only by as
+  many as there are worker threads.
 - **Retries.** Network/model calls use `tenacity` `@retry`; persistent failure
   surfaces as `RetryError`, which `handle_message` maps to a user-facing
   "try again later" message. Other mapped errors: `LimitExceededError`,
