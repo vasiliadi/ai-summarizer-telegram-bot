@@ -10,7 +10,7 @@ from config import (
     TG_MAX_FILE_SIZE,
 )
 from domain import SummarySettings, format_prefixed_summary
-from exceptions import ShareLinkResolveError
+from exceptions import ShareLinkResolveError, WebParseError
 from utils import (
     MEDIA_KINDS,
     classify_url,
@@ -150,12 +150,12 @@ class MessageHandlers:
         )
         self._messenger.send_answer(message, answer)
 
-    def _check_quota(self, user: UsersOrm) -> None:
-        """Run the non-consuming quota pre-check before any outbound request."""
+    def _check_quota(self, user: UsersOrm, quantity: int = 0) -> None:
+        """Check the user's quota; the default is the non-consuming pre-check."""
         self._quota_manager.check_quota(
             user_id=user.user_id,
             daily_limit=user.daily_limit,
-            quantity=0,
+            quantity=quantity,
         )
 
     def handle_url(self, message: Message, user: UsersOrm, url: str) -> None:
@@ -180,7 +180,12 @@ class MessageHandlers:
             self._messenger.send_answer(message, answer)
         elif kind == "web":
             self._check_quota(user)
-            parsed = self._web_parser.parse(url)
+            try:
+                parsed = self._web_parser.parse(url)
+            except WebParseError:
+                # See architecture.md → *Quota model*.
+                self._check_quota(user, quantity=1)
+                raise
             answer = format_prefixed_summary(
                 parsed.prefix,
                 self._summarizer.summarize_text(

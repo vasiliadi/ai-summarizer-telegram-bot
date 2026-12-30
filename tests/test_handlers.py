@@ -294,6 +294,12 @@ def test_handle_url_other_http_pattern(message_factory, mocker):
     answer = fakes.messenger.send_answer.call_args.args[1]
     assert answer.startswith("🌐")
     assert "Summary text." in answer
+    # summarize_text consumes the unit, so the handler must only pre-check.
+    fakes.quota_manager.check_quota.assert_called_once_with(
+        user_id=user.user_id,
+        daily_limit=user.daily_limit,
+        quantity=0,
+    )
 
 
 def test_handle_url_web_preflight_blocks_before_parse_url(message_factory, mocker):
@@ -311,8 +317,8 @@ def test_handle_url_web_preflight_blocks_before_parse_url(message_factory, mocke
     fakes.summarizer.summarize_text.assert_not_called()
 
 
-def test_handle_url_web_parse_error_skips_summarize(message_factory, mocker):
-    """Test that WebParseError from parse_url short-circuits before summarize_text."""
+def test_handle_url_web_parse_error_consumes_quota(message_factory, mocker):
+    """Test that a failed parse costs one unit and never reaches summarize_text."""
     url = "https://example.com/article"
     msg = message_factory(content_type="text", text=url)
     handlers, fakes = _make_handlers(mocker)
@@ -323,6 +329,11 @@ def test_handle_url_web_parse_error_skips_summarize(message_factory, mocker):
         handlers.handle_url(msg, user, url)
 
     fakes.summarizer.summarize_text.assert_not_called()
+    quantities = [
+        call.kwargs["quantity"]
+        for call in fakes.quota_manager.check_quota.call_args_list
+    ]
+    assert quantities == [0, 1]
 
 
 def test_handle_voice_missing_info(message_factory, mocker):

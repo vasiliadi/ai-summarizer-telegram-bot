@@ -267,7 +267,9 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   or not that model is free. Providers bill failed calls, so quota is counted
   per attempt by design — not a double-charge bug. The pre-check calls `limits`' `test()`,
   never `hit(cost=0)`: a zero-cost hit increments nothing, so an exhausted window still
-  compares ≤ the limit and reads as open.
+  compares ≤ the limit and reads as open. A webpage whose parsing ends in `WebParseError` also
+  costs one unit, consumed in `handle_url`: the paid extraction and block-page calls have already
+  run, and `summarize_text`, which consumes the unit of a parsed page, is never reached.
 - **Retries.** Network/model calls use `tenacity` `@retry`; persistent failure
   surfaces as `RetryError`, which `handle_message` maps to a user-facing
   "try again later" message. Other mapped errors: `LimitExceededError`,
@@ -535,7 +537,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   (including an article *about* regional blocking) 0.01–0.03; re-checked on 2026-10-31 after Exa
   dropped HTML tags, plain and tagged text scored the same (blocks 0.98–0.99, articles 0.01); ~0.4 s and ~$0.0002 per 20k-character
   page. Settled: **fail open** (a detector error logs a warning and keeps the text), **no retry on
-  a block page** (outside the backends' `@retry`), **not metered** by `QuotaManager`. A bare
+  a block page** (outside the backends' `@retry`), **no quota unit of its own** (a page both
+  backends fail on costs one unit in all; see *Quota model*). A bare
   marketing shell with no block wording is not a block page and is not caught.
 - **Transcription on OpenRouter.** `AudioTranscriber` sends the compressed Opus file to
   `microsoft/mai-transcribe-2.5` with `audio.transcriptions.create` on `config.openrouter_client`
