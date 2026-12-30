@@ -1,5 +1,6 @@
 import itertools
 import logging
+import os
 import time
 from uuid import UUID
 
@@ -130,6 +131,73 @@ def test_generate_temporary_name_no_ext(temp_dir):
     assert str(UUID(path.name)) == path.name
 
 
+@pytest.mark.parametrize("exists", [False, True])
+def test_generate_temporary_name_keeps_the_temp_dir_private(temp_dir, exists):
+    """Test only the bot's user can enter the temp directory, new or left over."""
+    if exists:
+        temp_dir.mkdir()
+        temp_dir.chmod(0o755)
+
+    generate_temporary_name()
+
+    assert temp_dir.stat().st_mode & 0o777 == 0o700
+
+
+def test_generate_temporary_name_refuses_another_users_temp_dir(temp_dir, monkeypatch):
+    """Test a directory whose owner could still enter it is never written to."""
+    temp_dir.mkdir()
+    other_uid = os.geteuid() + 1
+    monkeypatch.setattr("utils.os.geteuid", lambda: other_uid)
+
+    with pytest.raises(PermissionError, match="owned by the bot's user"):
+        generate_temporary_name()
+
+
+def test_generate_temporary_name_refuses_a_symlink(temp_dir, tmp_path):
+    """Test a symlinked temp directory is refused and its target's mode is kept."""
+    target = tmp_path / "shared"
+    target.mkdir()
+    target.chmod(0o755)
+    temp_dir.symlink_to(target)
+
+    with pytest.raises(PermissionError, match="not a symlink"):
+        generate_temporary_name()
+
+    assert target.stat().st_mode & 0o777 == 0o755
+
+
+def test_generate_temporary_name_refuses_an_ignored_chmod(temp_dir, mocker):
+    """Test a mount that ignores the chmod without an error is refused."""
+    temp_dir.mkdir()
+    temp_dir.chmod(0o755)
+    mocker.patch("utils.Path.chmod")
+
+    with pytest.raises(PermissionError, match="accepts mode 0700"):
+        generate_temporary_name()
+
+
+@pytest.mark.parametrize(("platform", "calls"), [("darwin", 1), ("linux", 0)])
+def test_generate_temporary_name_drops_acls_on_macos(
+    temp_dir,
+    mocker,
+    platform,
+    calls,
+):
+    """Test macOS ACL grants, which outlive a chmod to 0700, are removed."""
+    mocker.patch("utils.sys.platform", platform)
+    run = mocker.patch("utils.subprocess.run")
+
+    generate_temporary_name()
+
+    assert (
+        run.call_args_list
+        == [
+            mocker.call(["/bin/chmod", "-N", str(temp_dir)], check=True),
+        ]
+        * calls
+    )
+
+
 def test_generate_temporary_name_with_ext():
     """Test generating a temporary name with an extension."""
     path = utils.Path(generate_temporary_name(".ogg"))
@@ -250,6 +318,19 @@ def test_clean_up_all_downloads_without_a_temp_dir(temp_dir):
     clean_up(all_downloads=True)
 
     assert not temp_dir.exists()
+
+
+def test_clean_up_all_downloads_skips_a_symlink(temp_dir, tmp_path, caplog):
+    """Test the sweep never deletes files through a symlinked temp directory."""
+    target = tmp_path / "shared"
+    target.mkdir()
+    (target / "mine.mp3").touch()
+    temp_dir.symlink_to(target)
+
+    clean_up(all_downloads=True)
+
+    assert (target / "mine.mp3").exists()
+    assert "is a symlink" in caplog.text
 
 
 def test_clean_up_all_downloads_goes_on_after_a_failure(temp_dir, mocker, caplog):

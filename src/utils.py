@@ -4,10 +4,12 @@ import codecs
 import ipaddress
 import itertools
 import logging
+import os
 import random
 import re
 import socket
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
@@ -234,8 +236,25 @@ def srt_to_text(raw: bytes) -> str:
 
 
 def generate_temporary_name(ext: str = "") -> str:
-    """Return a new UUID path in `TEMP_DIR`, with `ext` appended when given."""
-    TEMP_DIR.mkdir(exist_ok=True)
+    """Return a new UUID path in `TEMP_DIR`, with `ext` appended when given.
+
+    Raises:
+        PermissionError: If `TEMP_DIR` is a symlink, belongs to another user or
+            does not take mode 0700.
+
+    """
+    # See architecture.md → *Temp-file hygiene*.
+    TEMP_DIR.mkdir(mode=0o700, exist_ok=True)
+    if TEMP_DIR.is_symlink() or TEMP_DIR.stat().st_uid != os.geteuid():
+        msg = f"{TEMP_DIR} must be a directory owned by the bot's user, not a symlink."
+        raise PermissionError(msg)
+    TEMP_DIR.chmod(0o700)  # mkdir leaves the mode of an existing directory alone
+    # Some mounts ignore a chmod without an error.
+    if TEMP_DIR.stat().st_mode & 0o777 != 0o700:  # noqa: PLR2004
+        msg = f"{TEMP_DIR} must be on a filesystem that accepts mode 0700."
+        raise PermissionError(msg)
+    if sys.platform == "darwin":
+        subprocess.run(["/bin/chmod", "-N", str(TEMP_DIR)], check=True)
     return str(TEMP_DIR / f"{uuid4()!s}{ext}")
 
 
@@ -271,9 +290,12 @@ def compress_audio(input_file: str, output_file: str) -> None:
 def clean_up(file: str | None = None, all_downloads: bool = False) -> None:
     """Remove `file`, or every file in `TEMP_DIR` when `all_downloads` is set.
 
-    The sweep logs a file it cannot remove and goes on.
+    The sweep skips a symlinked `TEMP_DIR`, and logs a file it cannot remove.
     """
     if all_downloads:
+        if TEMP_DIR.is_symlink():
+            logger.error("%s is a symlink, not removing the files in it", TEMP_DIR)
+            return
         for file_name in TEMP_DIR.glob("*"):
             if file_name.is_file():
                 try:

@@ -366,9 +366,16 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   `deploy.yml` instead gets from its checkout.
 - **Temp-file hygiene.** Downloads/compression write UUID-named temp files in `config.TEMP_DIR`, a
   directory in the CWD that belongs to the bot; `clean_up` removes them. A new temp file must take
-  its path from `generate_temporary_name`, which creates the directory.
+  its path from `generate_temporary_name`, which creates the directory and sets its mode to 0700.
+  That mode is what keeps private uploads from other local users: the files inside get the
+  default umask, and yt-dlp and ffmpeg create some of them.
+  The bot's user must own the directory, it must not be a symlink, and its filesystem must accept
+  the mode; otherwise `generate_temporary_name` raises `PermissionError` and every download fails,
+  on purpose, rather than write private files where others can read them. On macOS it also runs
+  `/bin/chmod -N`, because ACL grants inherited from the parent directory survive a chmod to 0700.
   `clean_up(all_downloads=True)` deletes every file in it and nothing outside it, so a file's name
-  never decides whether it goes. `BotApp.run` sweeps before polling, because a killed process
+  never decides whether it goes; if the directory is a symlink, it logs an error and deletes
+  nothing. `BotApp.run` sweeps before polling, because a killed process
   (SIGKILL, out of memory) skips `shutdown` and a container restarted by `restart: always` keeps
   its disk; `shutdown` sweeps again. Run only one bot per working directory: a second one would
   delete the files the first is still using. Docker and hosting platforms stop the container with
