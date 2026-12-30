@@ -374,7 +374,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   on purpose, rather than write private files where others can read them. On macOS it also runs
   `/bin/chmod -N`, because ACL grants inherited from the parent directory survive a chmod to 0700.
   `clean_up(all_downloads=True)` deletes every file in it and nothing outside it, so a file's name
-  never decides whether it goes. `BotApp.run` sweeps before polling, because a killed process
+  never decides whether it goes; if the directory is a symlink, it logs an error and deletes
+  nothing. `BotApp.run` sweeps before polling, because a killed process
   (SIGKILL, out of memory) skips `shutdown` and a container restarted by `restart: always` keeps
   its disk; `shutdown` sweeps again. Run only one bot per working directory: a second one would
   delete the files the first is still using. Docker and hosting platforms stop the container with

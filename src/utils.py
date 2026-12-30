@@ -290,9 +290,12 @@ def compress_audio(input_file: str, output_file: str) -> None:
 def clean_up(file: str | None = None, all_downloads: bool = False) -> None:
     """Remove `file`, or every file in `TEMP_DIR` when `all_downloads` is set.
 
-    The sweep logs a file it cannot remove and goes on.
+    The sweep skips a symlinked `TEMP_DIR`, and logs a file it cannot remove.
     """
     if all_downloads:
+        if TEMP_DIR.is_symlink():
+            logger.error("%s is a symlink, not removing the files in it", TEMP_DIR)
+            return
         for file_name in TEMP_DIR.glob("*"):
             if file_name.is_file():
                 try:

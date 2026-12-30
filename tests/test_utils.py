@@ -320,6 +320,19 @@ def test_clean_up_all_downloads_without_a_temp_dir(temp_dir):
     assert not temp_dir.exists()
 
 
+def test_clean_up_all_downloads_skips_a_symlink(temp_dir, tmp_path, caplog):
+    """Test the sweep never deletes files through a symlinked temp directory."""
+    target = tmp_path / "shared"
+    target.mkdir()
+    (target / "mine.mp3").touch()
+    temp_dir.symlink_to(target)
+
+    clean_up(all_downloads=True)
+
+    assert (target / "mine.mp3").exists()
+    assert "is a symlink" in caplog.text
+
+
 def test_clean_up_all_downloads_goes_on_after_a_failure(temp_dir, mocker, caplog):
     """Test that a file the sweep cannot remove is logged and the rest are removed."""
     temp_dir.mkdir()
