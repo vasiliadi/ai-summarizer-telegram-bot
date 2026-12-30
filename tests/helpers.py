@@ -14,6 +14,7 @@ def make_app(mocker):
         user_repo=mocker.MagicMock(),
         quota_manager=mocker.MagicMock(),
         tracer=mocker.MagicMock(),
+        openrouter_files=mocker.MagicMock(),
         handlers=mocker.MagicMock(),
     )
     app = BotApp(
@@ -21,6 +22,7 @@ def make_app(mocker):
         fakes.user_repo,
         fakes.quota_manager,
         fakes.tracer,
+        fakes.openrouter_files,
         fakes.handlers,
     )
     return app, fakes

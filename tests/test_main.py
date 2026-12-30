@@ -30,6 +30,7 @@ def _make_fake_container(mocker):
         user_repo=mocker.MagicMock(),
         quota_manager=mocker.MagicMock(),
         tracer=mocker.MagicMock(),
+        openrouter_files=mocker.MagicMock(),
         handlers=mocker.MagicMock(),
     )
 
@@ -45,6 +46,7 @@ def test_build_app_wires_container_and_registers_handlers(mocker):
     assert app._user_repo is container.user_repo
     assert app._quota_manager is container.quota_manager
     assert app._tracer is container.tracer
+    assert app._openrouter_files is container.openrouter_files
     assert app._handlers is container.handlers
     # 8 registrations: start, info, myinfo, four /set_* commands, unified handler.
     assert container.bot.message_handler.call_count == 8
@@ -138,6 +140,21 @@ def test_run_sweeps_leftover_temp_files_before_polling(mocker):
     app.run()
 
     mock_clean_up.assert_called_once_with(all_downloads=True)
+    fakes.bot.infinity_polling.assert_called_once_with(timeout=20)
+
+
+def test_run_deletes_leftover_uploads_before_polling(mocker):
+    """run() deletes documents an earlier run left on OpenRouter, then polls."""
+    app, fakes = make_app(mocker)
+    mocker.patch("main.signal.signal")
+    mocker.patch("main.clean_up")
+    fakes.openrouter_files.delete_leftovers.side_effect = (
+        fakes.bot.infinity_polling.assert_not_called
+    )
+
+    app.run()
+
+    fakes.openrouter_files.delete_leftovers.assert_called_once_with()
     fakes.bot.infinity_polling.assert_called_once_with(timeout=20)
 
 

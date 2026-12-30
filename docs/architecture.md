@@ -74,7 +74,8 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
     `OPENROUTER_BASE_URL` must stay global (pinned by a test).
   - The `openai` SDK's own `files.create(purpose="user_data")` and `files.delete` work against
     it: OpenRouter replies in OpenAI's shape, and an upload is `processed` at once, so there is
-    no state to poll.
+    no state to poll. `files.list` works too, paging by `after` with a Unix `created_at`
+    (observed 2026-12-30); a plain HTTP request gets another shape, with an ISO date.
   - `openai/gpt-6-luna` reads PDF, TXT, CSV and RTF by `file_id`; the extension-less temp
     names `download_tg` produces were enough. RTF is stored as `text/plain`, so the model sees
     raw RTF markup (quality on large files untested).
@@ -125,8 +126,8 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `transcription.py` | `AudioTranscriber` (MAI-Transcribe-2.5 on OpenRouter) + `YouTubeTranscriber` (orchestrator over `ApiBackend` primary → `YtDlpBackend` fallback, mirroring `parsing.py`'s `ParserBackend`; an empty or whitespace-only transcript counts as a backend failure, so it falls through too) + `PocketCastsTranscriber` (fetches the publisher's transcript file Pocket Casts lists for an episode). |
 | `download.py` | `Downloader` — YouTube audio (yt-dlp→mp3), podcast audio (`download_podcast`: finds the episode's audio URL per service, then streams it; for Pocket Casts the fallback for an episode without a transcript), Telegram file fetch. |
 | `parsing.py` | `WebParser` — webpage text extraction: `UrlResolver` follows redirects first, then Exa primary → Tavily fallback; each backend's output is block-page checked by JEV (`BlockedPageDetector`). |
-| `services.py` | `Messenger` (Telegram send with retry + 4096-unit chunking), `QuotaManager` (rate limits), `OpenRouterFiles` (document upload/delete on OpenRouter's Files API), `Tracer` (names, tags and adds settings metadata to the Langfuse trace for a message, if one is opened). |
-| `container.py` | `Container` + `build_container()` — the composition root; wires every collaborator to `config`'s clients. `Container` carries only the five roots `BotApp` holds (`bot`, `quota_manager`, `tracer`, `user_repo`, `handlers`); the rest of the graph is reached through `handlers`. |
+| `services.py` | `Messenger` (Telegram send with retry + 4096-unit chunking), `QuotaManager` (rate limits), `OpenRouterFiles` (document upload/delete on OpenRouter's Files API, and the startup sweep of leftover uploads), `Tracer` (names, tags and adds settings metadata to the Langfuse trace for a message, if one is opened). |
+| `container.py` | `Container` + `build_container()` — the composition root; wires every collaborator to `config`'s clients. `Container` carries only the six roots `BotApp` holds (`bot`, `quota_manager`, `tracer`, `openrouter_files`, `user_repo`, `handlers`); the rest of the graph is reached through `handlers`. |
 | `database.py` | `UserRepository` — users table access (SQLAlchemy + Postgres). |
 | `models.py` | `UsersOrm` — the single `users` table (id, approval, per-user settings, `daily_limit`). |
 | `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `PodcastAudioNotFoundError`, `PodcastAudioTooLargeError`, `PlaylistNotSupportedError` and `LiveStreamNotSupportedError` (all `ValueError`s), `TranscriptionError`. |
@@ -316,15 +317,21 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   prompts or model output on spans; set `data_collection["gen_ai"]` before turning tracing on.
   `logging.basicConfig(force=True)` after `init` does not unhook the integration: it patches
   `logging.Logger.callHandlers` rather than adding a root handler.
-- **A failed delete leaks an uploaded file for good.** `_summarize_uploaded_file` deletes
+- **A failed delete is swept at the next start.** `_summarize_uploaded_file` deletes
   the upload in a `finally`, whatever the model call did. A transient failure there is
   repeated by the SDK's own retries (pinned by a test, so `config.openrouter_client` must not
-  be built with `max_retries=0`); a delete that still fails is logged at WARNING. A `@retry`
+  be built with `max_retries=0`); a delete that still fails is logged at ERROR, the default
+  `LOG_LEVEL`, with the file id. A `@retry`
   around the delete is **rejected**: it would cover no failure the SDK does not already retry
   except a 4xx, which repeating cannot fix, and its wait would hold back a summary that is
-  already written. OpenRouter never expires a file, so each such failure stays in the
-  workspace and counts toward its 10 GiB quota until removed by hand. An upload that fails
-  returns no id, so there is nothing to delete.
+  already written. OpenRouter never expires a file, so `BotApp.run` calls
+  `OpenRouterFiles.delete_leftovers` before polling; it also covers a process killed between
+  upload and delete. Until that restart the file stays in the workspace and counts toward its
+  10 GiB quota. The sweep deletes only names starting with `_NAME_PREFIX`, because other
+  applications may share the workspace, and only files over an hour old, because another
+  instance of the bot may still be using a newer one. Changing the prefix orphans the files
+  uploaded under the old one. A failed sweep is logged and does not stop the bot from starting.
+  An upload that fails returns no id, so there is nothing to delete.
 - **The `Dockerfile` uses no bind mounts.** Hosted Dockerfile builders may accept only cache mounts,
   so the uv Docker guide's `RUN --mount=type=bind` / `--mount=from=ghcr.io/astral-sh/uv` pattern can
   fail there. `uv sync` therefore runs in a separate `deps` stage and the final stage copies only

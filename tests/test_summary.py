@@ -773,8 +773,8 @@ def test_summarize_with_document_raises_on_empty_response(mocker):
     ]
 
 
-def test_summarize_with_document_logs_warning_on_delete_failure(mocker):
-    """Test a failed delete is logged at WARNING and the summary still returned."""
+def test_summarize_with_document_logs_error_on_delete_failure(mocker):
+    """Test a failed delete logs the file id at ERROR and still returns the summary."""
     summarizer, fakes = _make_summarizer(mocker)
     fakes.downloader.download_tg.return_value = "temp_doc"
     mocker.patch("summary.clean_up")
@@ -791,7 +791,10 @@ def test_summarize_with_document_logs_warning_on_delete_failure(mocker):
 
     assert result == "document summary"
     fakes.openrouter_files.delete.assert_called_once_with("or_file_doc123")
-    mock_logger.warning.assert_called_once()
+    mock_logger.exception.assert_called_once_with(
+        "Failed to delete OpenRouter file %s",
+        "or_file_doc123",
+    )
 
 
 def test_summarize_with_telegram_file(mocker):

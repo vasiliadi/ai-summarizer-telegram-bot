@@ -11,6 +11,8 @@ from exceptions import LimitExceededError
 from prompts import prompt_version
 from services import Messenger, OpenRouterFiles, QuotaManager, Tracer
 
+NOW = 1790951515
+
 
 def _make_openrouter_files(handler, max_retries=0):
     """Return an OpenRouterFiles on a real `openai` client answered by `handler`."""
@@ -114,7 +116,7 @@ def test_upload_posts_the_file_and_returns_its_id(tmp_path):
     assert request.url == "https://openrouter.ai/api/v1/files"
     assert request.headers["Content-Type"].startswith("multipart/form-data; boundary=")
     assert b'name="purpose"\r\n\r\nuser_data' in body
-    assert b'name="file"; filename="report"' in body
+    assert b'name="file"; filename="ai-summarizer-telegram-bot-report"' in body
     assert b"Content-Type: application/pdf" in body
     assert b"%PDF-1.7 mock" in body
 
@@ -174,6 +176,95 @@ def test_delete_survives_a_transient_failure_on_the_clients_own_retries():
 
     assert retries > 0
     assert [request.method for request in requests] == ["DELETE", "DELETE"]
+
+
+def _file_json(file_id, *, filename="ai-summarizer-telegram-bot-uuid", age=7200):
+    """Return one file as OpenRouter lists it, created `age` seconds before NOW."""
+    return {
+        "id": file_id,
+        "object": "file",
+        "bytes": 13,
+        "created_at": NOW - age,
+        "filename": filename,
+        "purpose": "user_data",
+        "status": "processed",
+    }
+
+
+def test_delete_leftovers_deletes_only_the_bots_old_uploads(mocker):
+    """Test the sweep reads every page, and spares foreign and recent files."""
+    mocker.patch("services.time.time", return_value=NOW)
+    pages = {
+        None: [
+            _file_json("or_file_old1"),
+            _file_json("or_file_foreign", filename="report.pdf"),
+        ],
+        "or_file_foreign": [
+            _file_json("or_file_recent", age=60),
+            _file_json("or_file_old2"),
+        ],
+    }
+    deleted = []
+
+    def handler(request):
+        if request.method == "DELETE":
+            file_id = request.url.path.rsplit("/", 1)[-1]
+            deleted.append(file_id)
+            return httpx2.Response(
+                200,
+                json={"id": file_id, "object": "file", "deleted": True},
+            )
+        after = request.url.params.get("after")
+        return httpx2.Response(
+            200,
+            json={"object": "list", "data": pages[after], "has_more": after is None},
+        )
+
+    _make_openrouter_files(handler).delete_leftovers()
+
+    assert deleted == ["or_file_old1", "or_file_old2"]
+
+
+def test_delete_leftovers_logs_a_failed_listing(mocker):
+    """Test a failed listing is logged, so it cannot stop the bot from starting."""
+    mock_logger = mocker.patch("services.logger")
+
+    _make_openrouter_files(lambda _: httpx2.Response(500)).delete_leftovers()
+
+    mock_logger.exception.assert_called_once_with(
+        "Failed to list leftover OpenRouter files",
+    )
+
+
+def test_delete_leftovers_continues_after_a_failed_delete(mocker):
+    """Test one file that cannot be deleted does not keep the others."""
+    mocker.patch("services.time.time", return_value=NOW)
+    mock_logger = mocker.patch("services.logger")
+    deleted = []
+
+    def handler(request):
+        if request.method == "GET":
+            data = [_file_json("or_file_bad"), _file_json("or_file_good")]
+            return httpx2.Response(
+                200,
+                json={"object": "list", "data": data, "has_more": False},
+            )
+        file_id = request.url.path.rsplit("/", 1)[-1]
+        if file_id == "or_file_bad":
+            return httpx2.Response(500)
+        deleted.append(file_id)
+        return httpx2.Response(
+            200,
+            json={"id": file_id, "object": "file", "deleted": True},
+        )
+
+    _make_openrouter_files(handler).delete_leftovers()
+
+    assert deleted == ["or_file_good"]
+    mock_logger.exception.assert_called_once_with(
+        "Failed to delete leftover OpenRouter file %s",
+        "or_file_bad",
+    )
 
 
 def test_get_remaining_quota(mocker):

@@ -43,6 +43,7 @@ class Container:
     bot: telebot.TeleBot
     quota_manager: QuotaManager
     tracer: Tracer
+    openrouter_files: OpenRouterFiles
     user_repo: UserRepository
     handlers: MessageHandlers
 
@@ -77,6 +78,7 @@ def build_container() -> Container:
         bot=bot,
         quota_manager=quota_manager,
         tracer=Tracer(config.langfuse_client),
+        openrouter_files=openrouter_files,
         user_repo=UserRepository(database.Session),
         handlers=MessageHandlers(
             bot,

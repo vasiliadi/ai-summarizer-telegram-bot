@@ -4,7 +4,7 @@ import logging
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 from langfuse import propagate_attributes
 from limits import parse as parse_rate_limit
@@ -147,6 +147,11 @@ class QuotaManager:
 class OpenRouterFiles:
     """Uploads documents to OpenRouter's Files API and deletes them afterwards."""
 
+    # See architecture.md → *A failed delete is swept at the next start*.
+    _NAME_PREFIX: ClassVar[str] = "ai-summarizer-telegram-bot-"
+    _LEFTOVER_AGE_SECONDS: ClassVar[int] = 3600
+    _SWEEP_TIMEOUT_SECONDS: ClassVar[float] = 10.0
+
     def __init__(self, client: OpenAI) -> None:
         """Store the injected `openai` client, pointed at OpenRouter."""
         self._client = client
@@ -156,7 +161,7 @@ class OpenRouterFiles:
         path = Path(file)
         with path.open("rb") as handle:
             uploaded = self._client.files.create(
-                file=(path.name, handle, mime_type),
+                file=(f"{self._NAME_PREFIX}{path.name}", handle, mime_type),
                 purpose="user_data",
             )
         return uploaded.id
@@ -164,6 +169,30 @@ class OpenRouterFiles:
     def delete(self, file_id: str) -> None:
         """Delete an uploaded file; OpenRouter never expires one on its own."""
         self._client.files.delete(file_id)
+
+    def delete_leftovers(self) -> None:
+        """Delete the bot's own old uploads; a failure is logged, never raised."""
+        files = self._client.with_options(timeout=self._SWEEP_TIMEOUT_SECONDS).files
+        created_before = time.time() - self._LEFTOVER_AGE_SECONDS
+        try:
+            # Collected first: the page cursor is a file id, which must still exist.
+            leftovers = [
+                file.id
+                for file in files.list()
+                if file.filename.startswith(self._NAME_PREFIX)
+                and file.created_at < created_before
+            ]
+        except Exception:
+            logger.exception("Failed to list leftover OpenRouter files")
+            return
+        for file_id in leftovers:
+            try:
+                files.delete(file_id)
+            except Exception:
+                logger.exception(
+                    "Failed to delete leftover OpenRouter file %s",
+                    file_id,
+                )
 
 
 class Tracer:
