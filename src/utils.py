@@ -239,7 +239,8 @@ def generate_temporary_name(ext: str = "") -> str:
     """Return a new UUID path in `TEMP_DIR`, with `ext` appended when given.
 
     Raises:
-        PermissionError: If `TEMP_DIR` is a symlink or belongs to another user.
+        PermissionError: If `TEMP_DIR` is a symlink, belongs to another user or
+            does not take mode 0700.
 
     """
     # See architecture.md → *Temp-file hygiene*.
@@ -248,6 +249,10 @@ def generate_temporary_name(ext: str = "") -> str:
         msg = f"{TEMP_DIR} must be a directory owned by the bot's user, not a symlink."
         raise PermissionError(msg)
     TEMP_DIR.chmod(0o700)  # mkdir leaves the mode of an existing directory alone
+    # Some mounts ignore a chmod without an error.
+    if TEMP_DIR.stat().st_mode & 0o777 != 0o700:  # noqa: PLR2004
+        msg = f"{TEMP_DIR} must be on a filesystem that accepts mode 0700."
+        raise PermissionError(msg)
     if sys.platform == "darwin":
         subprocess.run(["/bin/chmod", "-N", str(TEMP_DIR)], check=True)
     return str(TEMP_DIR / f"{uuid4()!s}{ext}")

@@ -166,6 +166,16 @@ def test_generate_temporary_name_refuses_a_symlink(temp_dir, tmp_path):
     assert target.stat().st_mode & 0o777 == 0o755
 
 
+def test_generate_temporary_name_refuses_an_ignored_chmod(temp_dir, mocker):
+    """Test a mount that ignores the chmod without an error is refused."""
+    temp_dir.mkdir()
+    temp_dir.chmod(0o755)
+    mocker.patch("utils.Path.chmod")
+
+    with pytest.raises(PermissionError, match="accepts mode 0700"):
+        generate_temporary_name()
+
+
 @pytest.mark.parametrize(("platform", "calls"), [("darwin", 1), ("linux", 0)])
 def test_generate_temporary_name_drops_acls_on_macos(
     temp_dir,
