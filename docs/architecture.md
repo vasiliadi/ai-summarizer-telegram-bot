@@ -271,7 +271,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   whose transcription ends in `TranscriptionError`, never reaches `summarize_text`, which consumes
   the unit on success, so `charge_failure` consumes one instead. It counts against the daily and
   per-minute limits but never raises or sleeps: the paid work is over, and waiting would only delay
-  the error reply and hold one of telebot's two worker threads. Audio refused as over the upload cap
+  the error reply and hold one of telebot's two worker threads. A Valkey error there is logged and
+  the unit is lost, so the user still gets the reply for the original failure. Audio refused as over the upload cap
   is charged too, although nothing was sent. OpenRouter does not document whether a failed
   transcription is billed (checked 2026-12-30). Reserving a unit before the paid work is
   **rejected**: messages handled at the same moment can overshoot the daily limit, but only by as

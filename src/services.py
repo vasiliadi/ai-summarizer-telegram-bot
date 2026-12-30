@@ -138,11 +138,14 @@ class QuotaManager:
 
         See architecture.md → *Quota model*.
         """
-        self._rate_limiter.hit(
-            parse_rate_limit(f"{daily_limit} per day"),
-            f"{DAILY_LIMIT_KEY}:{user_id}",
-        )
-        self._rate_limiter.hit(self._per_minute_rate, MINUTE_LIMIT_KEY)
+        try:
+            self._rate_limiter.hit(
+                parse_rate_limit(f"{daily_limit} per day"),
+                f"{DAILY_LIMIT_KEY}:{user_id}",
+            )
+            self._rate_limiter.hit(self._per_minute_rate, MINUTE_LIMIT_KEY)
+        except Exception:  # best-effort: the caller re-raises the original failure
+            logger.exception("Failed to charge user %s for a failed request", user_id)
 
     def get_remaining_quota(self, user_id: int, daily_limit: int) -> int:
         """Return remaining daily requests for a user without consuming quota."""
