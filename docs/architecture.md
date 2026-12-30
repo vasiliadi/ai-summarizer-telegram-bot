@@ -329,10 +329,11 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   covers a process killed between upload and delete. A sweep at startup only is **rejected**: a
   container restarted seconds after a kill would find its orphan too recent to delete. Keep it off
   the main thread, because the SDK's retries can stretch it to minutes and polling would wait. The
-  sweep deletes only names starting with `_NAME_PREFIX`, because other
-  applications may share the workspace, and only files over an hour old, because another
-  instance of the bot may still be using a newer one. Changing the prefix orphans the files
-  uploaded under the old one. A failed sweep is logged and repeated an hour later.
+  sweep deletes only names that are `_NAME_PREFIX` plus a bare UUID
+  (`_UPLOAD_NAME_RE`), because other applications may share the workspace, and only files over an hour old, because another
+  instance of the bot may still be using a newer one. Changing the prefix, or how
+  `generate_temporary_name` names a document, orphans the files uploaded under the old name. A listing that fails part-way still deletes the files found so far;
+  the failure is logged and the sweep repeated an hour later.
   An upload that fails returns no id, so there is nothing to delete.
 - **The `Dockerfile` uses no bind mounts.** Hosted Dockerfile builders may accept only cache mounts,
   so the uv Docker guide's `RUN --mount=type=bind` / `--mount=from=ghcr.io/astral-sh/uv` pattern can

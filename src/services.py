@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -149,6 +150,9 @@ class OpenRouterFiles:
 
     # See architecture.md → *A failed delete is swept within hours*.
     _NAME_PREFIX: ClassVar[str] = "ai-summarizer-telegram-bot-"
+    _UPLOAD_NAME_RE: ClassVar[re.Pattern[str]] = re.compile(
+        rf"{_NAME_PREFIX}[0-9a-f]{{8}}(-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}}",
+    )
     _LEFTOVER_AGE_SECONDS: ClassVar[int] = 3600
     _SWEEP_TIMEOUT_SECONDS: ClassVar[float] = 10.0
     _SWEEP_INTERVAL_SECONDS: ClassVar[int] = 3600
@@ -175,17 +179,18 @@ class OpenRouterFiles:
         """Delete the bot's own old uploads; a failure is logged, never raised."""
         files = self._client.with_options(timeout=self._SWEEP_TIMEOUT_SECONDS).files
         created_before = time.time() - self._LEFTOVER_AGE_SECONDS
+        # Collected first: the page cursor is a file id, which must still exist.
+        leftovers: list[str] = []
         try:
-            # Collected first: the page cursor is a file id, which must still exist.
-            leftovers = [
-                file.id
-                for file in files.list()
-                if file.filename.startswith(self._NAME_PREFIX)
-                and file.created_at < created_before
-            ]
+            for file in files.list():
+                if (
+                    self._UPLOAD_NAME_RE.fullmatch(file.filename)
+                    and file.created_at < created_before
+                ):
+                    leftovers.append(file.id)  # noqa: PERF401
         except Exception:
+            # The files found before the failure are still deleted below.
             logger.exception("Failed to list leftover OpenRouter files")
-            return
         for file_id in leftovers:
             try:
                 files.delete(file_id)

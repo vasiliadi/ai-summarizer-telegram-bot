@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import httpx2
 import pytest
 from limits import parse as parse_rate_limit
@@ -10,8 +12,10 @@ import config
 from exceptions import LimitExceededError
 from prompts import prompt_version
 from services import Messenger, OpenRouterFiles, QuotaManager, Tracer
+from utils import generate_temporary_name
 
 NOW = 1790951515
+UPLOAD_NAME = "ai-summarizer-telegram-bot-0b9f3c1e-5d2a-4c7b-9e8f-1a2b3c4d5e6f"
 
 
 def _make_openrouter_files(handler, max_retries=0):
@@ -178,7 +182,7 @@ def test_delete_survives_a_transient_failure_on_the_clients_own_retries():
     assert [request.method for request in requests] == ["DELETE", "DELETE"]
 
 
-def _file_json(file_id, *, filename="ai-summarizer-telegram-bot-uuid", age=7200):
+def _file_json(file_id, *, filename=UPLOAD_NAME, age=7200):
     """Return one file as OpenRouter lists it, created `age` seconds before NOW."""
     return {
         "id": file_id,
@@ -197,6 +201,11 @@ def test_delete_leftovers_deletes_only_the_bots_old_uploads(mocker):
     pages = {
         None: [
             _file_json("or_file_old1"),
+            _file_json(
+                "or_file_same_prefix",
+                filename="ai-summarizer-telegram-bot-reports/december.csv",
+            ),
+            _file_json("or_file_longer_name", filename=f"{UPLOAD_NAME}.pdf"),
             _file_json("or_file_foreign", filename="report.pdf"),
         ],
         "or_file_foreign": [
@@ -234,6 +243,55 @@ def test_delete_leftovers_logs_a_failed_listing(mocker):
     mock_logger.exception.assert_called_once_with(
         "Failed to list leftover OpenRouter files",
     )
+
+
+def test_delete_leftovers_deletes_what_it_found_before_a_failed_page(mocker):
+    """Test a later page that fails does not keep the files already found."""
+    mocker.patch("services.time.time", return_value=NOW)
+    mock_logger = mocker.patch("services.logger")
+    requests = []
+
+    def handler(request):
+        requests.append((request.method, request.url.path.rsplit("/", 1)[-1]))
+        if request.method == "DELETE":
+            return httpx2.Response(
+                200,
+                json={"id": "or_file_old", "object": "file", "deleted": True},
+            )
+        if "after" in request.url.params:
+            return httpx2.Response(500)
+        return httpx2.Response(
+            200,
+            json={
+                "object": "list",
+                "data": [_file_json("or_file_old")],
+                "has_more": True,
+            },
+        )
+
+    _make_openrouter_files(handler).delete_leftovers()
+
+    assert requests == [("GET", "files"), ("GET", "files"), ("DELETE", "or_file_old")]
+    mock_logger.exception.assert_called_once_with(
+        "Failed to list leftover OpenRouter files",
+    )
+
+
+def test_uploaded_temp_file_name_is_one_the_sweep_recognizes(
+    mocker,
+    tmp_path,
+    monkeypatch,
+):
+    """Test the sweep's name pattern follows the names the bot really uploads."""
+    monkeypatch.setattr("utils.TEMP_DIR", tmp_path / "temp")
+    document = generate_temporary_name()
+    Path(document).write_bytes(b"mock")
+    client = mocker.MagicMock()
+
+    OpenRouterFiles(client).upload(file=document, mime_type="application/pdf")
+
+    name = client.files.create.call_args.kwargs["file"][0]
+    assert OpenRouterFiles._UPLOAD_NAME_RE.fullmatch(name)
 
 
 def test_delete_leftovers_continues_after_a_failed_delete(mocker):
