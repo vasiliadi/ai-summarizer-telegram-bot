@@ -4,10 +4,12 @@ import codecs
 import ipaddress
 import itertools
 import logging
+import os
 import random
 import re
 import socket
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
@@ -234,9 +236,20 @@ def srt_to_text(raw: bytes) -> str:
 
 
 def generate_temporary_name(ext: str = "") -> str:
-    """Return a new UUID path in `TEMP_DIR`, with `ext` appended when given."""
+    """Return a new UUID path in `TEMP_DIR`, with `ext` appended when given.
+
+    Raises:
+        PermissionError: If `TEMP_DIR` is a symlink or belongs to another user.
+
+    """
+    # See architecture.md → *Temp-file hygiene*.
     TEMP_DIR.mkdir(mode=0o700, exist_ok=True)
+    if TEMP_DIR.is_symlink() or TEMP_DIR.stat().st_uid != os.geteuid():
+        msg = f"{TEMP_DIR} must be a directory owned by the bot's user, not a symlink."
+        raise PermissionError(msg)
     TEMP_DIR.chmod(0o700)  # mkdir leaves the mode of an existing directory alone
+    if sys.platform == "darwin":
+        subprocess.run(["/bin/chmod", "-N", str(TEMP_DIR)], check=True)
     return str(TEMP_DIR / f"{uuid4()!s}{ext}")
 
 

@@ -369,9 +369,10 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   its path from `generate_temporary_name`, which creates the directory and sets its mode to 0700.
   That mode is what keeps private uploads from other local users: the files inside get the
   default umask, and yt-dlp and ffmpeg create some of them.
-  The bot's user must own the directory, on a filesystem that accepts the mode; otherwise the
-  `chmod` raises `PermissionError` and every download fails, on purpose, rather than write
-  private files where others can read them.
+  The bot's user must own the directory, it must not be a symlink, and its filesystem must accept
+  the mode; otherwise `generate_temporary_name` raises `PermissionError` and every download fails,
+  on purpose, rather than write private files where others can read them. On macOS it also runs
+  `/bin/chmod -N`, because ACL grants inherited from the parent directory survive a chmod to 0700.
   `clean_up(all_downloads=True)` deletes every file in it and nothing outside it, so a file's name
   never decides whether it goes. `BotApp.run` sweeps before polling, because a killed process
   (SIGKILL, out of memory) skips `shutdown` and a container restarted by `restart: always` keeps
