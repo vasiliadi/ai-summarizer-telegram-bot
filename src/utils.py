@@ -235,7 +235,8 @@ def srt_to_text(raw: bytes) -> str:
 
 def generate_temporary_name(ext: str = "") -> str:
     """Return a new UUID path in `TEMP_DIR`, with `ext` appended when given."""
-    TEMP_DIR.mkdir(exist_ok=True)
+    TEMP_DIR.mkdir(mode=0o700, exist_ok=True)
+    TEMP_DIR.chmod(0o700)  # mkdir leaves the mode of an existing directory alone
     return str(TEMP_DIR / f"{uuid4()!s}{ext}")
 
 

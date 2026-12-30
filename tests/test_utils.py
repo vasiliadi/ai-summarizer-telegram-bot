@@ -130,6 +130,18 @@ def test_generate_temporary_name_no_ext(temp_dir):
     assert str(UUID(path.name)) == path.name
 
 
+@pytest.mark.parametrize("exists", [False, True])
+def test_generate_temporary_name_keeps_the_temp_dir_private(temp_dir, exists):
+    """Test only the bot's user can enter the temp directory, new or left over."""
+    if exists:
+        temp_dir.mkdir()
+        temp_dir.chmod(0o755)
+
+    generate_temporary_name()
+
+    assert temp_dir.stat().st_mode & 0o777 == 0o700
+
+
 def test_generate_temporary_name_with_ext():
     """Test generating a temporary name with an extension."""
     path = utils.Path(generate_temporary_name(".ogg"))
