@@ -267,6 +267,22 @@ def test_delete_leftovers_continues_after_a_failed_delete(mocker):
     )
 
 
+def test_sweep_leftovers_forever_repeats_every_hour(mocker):
+    """Test a file too recent for one sweep is reached by a later one."""
+    openrouter_files = _make_openrouter_files(lambda _: httpx2.Response(500))
+    mock_sweep = mocker.patch.object(openrouter_files, "delete_leftovers")
+    mock_sleep = mocker.patch(
+        "services.time.sleep",
+        side_effect=[None, KeyboardInterrupt],
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        openrouter_files.sweep_leftovers_forever()
+
+    assert mock_sweep.call_count == 2
+    assert mock_sleep.call_args_list == [mocker.call(3600), mocker.call(3600)]
+
+
 def test_get_remaining_quota(mocker):
     """get_remaining_quota returns remaining count from window stats."""
     mock_rate_limiter = mocker.MagicMock()

@@ -126,7 +126,7 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `transcription.py` | `AudioTranscriber` (MAI-Transcribe-2.5 on OpenRouter) + `YouTubeTranscriber` (orchestrator over `ApiBackend` primary → `YtDlpBackend` fallback, mirroring `parsing.py`'s `ParserBackend`; an empty or whitespace-only transcript counts as a backend failure, so it falls through too) + `PocketCastsTranscriber` (fetches the publisher's transcript file Pocket Casts lists for an episode). |
 | `download.py` | `Downloader` — YouTube audio (yt-dlp→mp3), podcast audio (`download_podcast`: finds the episode's audio URL per service, then streams it; for Pocket Casts the fallback for an episode without a transcript), Telegram file fetch. |
 | `parsing.py` | `WebParser` — webpage text extraction: `UrlResolver` follows redirects first, then Exa primary → Tavily fallback; each backend's output is block-page checked by JEV (`BlockedPageDetector`). |
-| `services.py` | `Messenger` (Telegram send with retry + 4096-unit chunking), `QuotaManager` (rate limits), `OpenRouterFiles` (document upload/delete on OpenRouter's Files API, and the startup sweep of leftover uploads), `Tracer` (names, tags and adds settings metadata to the Langfuse trace for a message, if one is opened). |
+| `services.py` | `Messenger` (Telegram send with retry + 4096-unit chunking), `QuotaManager` (rate limits), `OpenRouterFiles` (document upload/delete on OpenRouter's Files API, and the hourly sweep of leftover uploads), `Tracer` (names, tags and adds settings metadata to the Langfuse trace for a message, if one is opened). |
 | `container.py` | `Container` + `build_container()` — the composition root; wires every collaborator to `config`'s clients. `Container` carries only the six roots `BotApp` holds (`bot`, `quota_manager`, `tracer`, `openrouter_files`, `user_repo`, `handlers`); the rest of the graph is reached through `handlers`. |
 | `database.py` | `UserRepository` — users table access (SQLAlchemy + Postgres). |
 | `models.py` | `UsersOrm` — the single `users` table (id, approval, per-user settings, `daily_limit`). |
@@ -317,20 +317,22 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   prompts or model output on spans; set `data_collection["gen_ai"]` before turning tracing on.
   `logging.basicConfig(force=True)` after `init` does not unhook the integration: it patches
   `logging.Logger.callHandlers` rather than adding a root handler.
-- **A failed delete is swept at the next start.** `_summarize_uploaded_file` deletes
+- **A failed delete is swept within hours.** `_summarize_uploaded_file` deletes
   the upload in a `finally`, whatever the model call did. A transient failure there is
   repeated by the SDK's own retries (pinned by a test, so `config.openrouter_client` must not
   be built with `max_retries=0`); a delete that still fails is logged at ERROR, the default
   `LOG_LEVEL`, with the file id. A `@retry`
   around the delete is **rejected**: it would cover no failure the SDK does not already retry
   except a 4xx, which repeating cannot fix, and its wait would hold back a summary that is
-  already written. OpenRouter never expires a file, so `BotApp.run` calls
-  `OpenRouterFiles.delete_leftovers` before polling; it also covers a process killed between
-  upload and delete. Until that restart the file stays in the workspace and counts toward its
-  10 GiB quota. The sweep deletes only names starting with `_NAME_PREFIX`, because other
+  already written. OpenRouter never expires a file, so `BotApp.run` starts
+  a daemon thread that runs `OpenRouterFiles.delete_leftovers` at once and then every hour; it also
+  covers a process killed between upload and delete. A sweep at startup only is **rejected**: a
+  container restarted seconds after a kill would find its orphan too recent to delete. Keep it off
+  the main thread, because the SDK's retries can stretch it to minutes and polling would wait. The
+  sweep deletes only names starting with `_NAME_PREFIX`, because other
   applications may share the workspace, and only files over an hour old, because another
   instance of the bot may still be using a newer one. Changing the prefix orphans the files
-  uploaded under the old one. A failed sweep is logged and does not stop the bot from starting.
+  uploaded under the old one. A failed sweep is logged and repeated an hour later.
   An upload that fails returns no id, so there is nothing to delete.
 - **The `Dockerfile` uses no bind mounts.** Hosted Dockerfile builders may accept only cache mounts,
   so the uv Docker guide's `RUN --mount=type=bind` / `--mount=from=ghcr.io/astral-sh/uv` pattern can

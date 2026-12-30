@@ -1,4 +1,5 @@
 import signal
+from threading import Event, current_thread
 from types import SimpleNamespace
 
 import pytest
@@ -143,19 +144,33 @@ def test_run_sweeps_leftover_temp_files_before_polling(mocker):
     fakes.bot.infinity_polling.assert_called_once_with(timeout=20)
 
 
-def test_run_deletes_leftover_uploads_before_polling(mocker):
-    """run() deletes documents an earlier run left on OpenRouter, then polls."""
+def test_run_polls_while_the_upload_sweep_is_still_running(mocker):
+    """run() sweeps uploads on a daemon thread, so a slow sweep delays no reply."""
     app, fakes = make_app(mocker)
     mocker.patch("main.signal.signal")
     mocker.patch("main.clean_up")
-    fakes.openrouter_files.delete_leftovers.side_effect = (
-        fakes.bot.infinity_polling.assert_not_called
-    )
+    started, polled = Event(), Event()
+    sweep = {}
+
+    def slow_sweep():
+        sweep["daemon"] = current_thread().daemon
+        started.set()
+        sweep["polled_meanwhile"] = polled.wait(timeout=5)
+        sweep["done"].set()
+
+    def poll(**_kwargs):
+        assert started.wait(timeout=5)
+        polled.set()
+
+    sweep["done"] = Event()
+    fakes.openrouter_files.sweep_leftovers_forever.side_effect = slow_sweep
+    fakes.bot.infinity_polling.side_effect = poll
 
     app.run()
 
-    fakes.openrouter_files.delete_leftovers.assert_called_once_with()
-    fakes.bot.infinity_polling.assert_called_once_with(timeout=20)
+    assert sweep["done"].wait(timeout=10)
+    assert sweep["daemon"]
+    assert sweep["polled_meanwhile"]
 
 
 def test_main_shuts_down_after_sigterm_stops_polling(mocker):

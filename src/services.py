@@ -147,10 +147,11 @@ class QuotaManager:
 class OpenRouterFiles:
     """Uploads documents to OpenRouter's Files API and deletes them afterwards."""
 
-    # See architecture.md → *A failed delete is swept at the next start*.
+    # See architecture.md → *A failed delete is swept within hours*.
     _NAME_PREFIX: ClassVar[str] = "ai-summarizer-telegram-bot-"
     _LEFTOVER_AGE_SECONDS: ClassVar[int] = 3600
     _SWEEP_TIMEOUT_SECONDS: ClassVar[float] = 10.0
+    _SWEEP_INTERVAL_SECONDS: ClassVar[int] = 3600
 
     def __init__(self, client: OpenAI) -> None:
         """Store the injected `openai` client, pointed at OpenRouter."""
@@ -193,6 +194,12 @@ class OpenRouterFiles:
                     "Failed to delete leftover OpenRouter file %s",
                     file_id,
                 )
+
+    def sweep_leftovers_forever(self) -> None:
+        """Run `delete_leftovers` now and then every hour; never returns."""
+        while True:
+            self.delete_leftovers()
+            time.sleep(self._SWEEP_INTERVAL_SECONDS)
 
 
 class Tracer:

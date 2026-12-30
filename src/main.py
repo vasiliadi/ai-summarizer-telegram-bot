@@ -6,6 +6,7 @@ import logging
 import signal
 from contextlib import suppress
 from textwrap import dedent
+from threading import Thread
 from typing import TYPE_CHECKING
 
 from sentry_sdk import capture_exception
@@ -422,11 +423,16 @@ class BotApp:
         )(self.handle_message)
 
     def run(self) -> None:
-        """Remove files and uploads an earlier run left, then poll Telegram."""
+        """Remove leftover temp files, start the upload sweep, then poll Telegram."""
         # See architecture.md → *Temp-file hygiene*: SIGTERM must reach `shutdown`.
         signal.signal(signal.SIGTERM, signal.default_int_handler)
         clean_up(all_downloads=True)
-        self._openrouter_files.delete_leftovers()
+        # See architecture.md → *A failed delete is swept within hours*.
+        Thread(
+            target=self._openrouter_files.sweep_leftovers_forever,
+            name="openrouter-sweep",
+            daemon=True,
+        ).start()
         self._bot.infinity_polling(timeout=20)
 
     def shutdown(self) -> None:
