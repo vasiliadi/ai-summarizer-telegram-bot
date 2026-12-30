@@ -6,6 +6,7 @@ import logging
 import signal
 from contextlib import suppress
 from textwrap import dedent
+from threading import Thread
 from typing import TYPE_CHECKING
 
 from sentry_sdk import capture_exception
@@ -49,7 +50,7 @@ if TYPE_CHECKING:
     from database import UserRepository
     from handlers import MessageHandlers
     from models import UsersOrm
-    from services import QuotaManager, Tracer
+    from services import OpenRouterFiles, QuotaManager, Tracer
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,7 @@ class BotApp:
         user_repo: UserRepository,
         quota_manager: QuotaManager,
         tracer: Tracer,
+        openrouter_files: OpenRouterFiles,
         handlers: MessageHandlers,
     ) -> None:
         """Store the injected collaborators used to register and run handlers."""
@@ -70,6 +72,7 @@ class BotApp:
         self._user_repo = user_repo
         self._quota_manager = quota_manager
         self._tracer = tracer
+        self._openrouter_files = openrouter_files
         self._handlers = handlers
 
     # /start
@@ -420,10 +423,16 @@ class BotApp:
         )(self.handle_message)
 
     def run(self) -> None:
-        """Remove temp files a killed process left, then poll Telegram for updates."""
+        """Remove leftover temp files, start the upload sweep, then poll Telegram."""
         # See architecture.md → *Temp-file hygiene*: SIGTERM must reach `shutdown`.
         signal.signal(signal.SIGTERM, signal.default_int_handler)
         clean_up(all_downloads=True)
+        # See architecture.md → *A failed delete is swept within hours*.
+        Thread(
+            target=self._openrouter_files.sweep_leftovers_forever,
+            name="openrouter-sweep",
+            daemon=True,
+        ).start()
         self._bot.infinity_polling(timeout=20)
 
     def shutdown(self) -> None:
@@ -446,6 +455,7 @@ def build_app(container: Container) -> BotApp:
         container.user_repo,
         container.quota_manager,
         container.tracer,
+        container.openrouter_files,
         container.handlers,
     )
     app.register()

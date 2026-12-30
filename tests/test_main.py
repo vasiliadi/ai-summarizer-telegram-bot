@@ -1,4 +1,5 @@
 import signal
+from threading import Event, current_thread
 from types import SimpleNamespace
 
 import pytest
@@ -30,6 +31,7 @@ def _make_fake_container(mocker):
         user_repo=mocker.MagicMock(),
         quota_manager=mocker.MagicMock(),
         tracer=mocker.MagicMock(),
+        openrouter_files=mocker.MagicMock(),
         handlers=mocker.MagicMock(),
     )
 
@@ -45,6 +47,7 @@ def test_build_app_wires_container_and_registers_handlers(mocker):
     assert app._user_repo is container.user_repo
     assert app._quota_manager is container.quota_manager
     assert app._tracer is container.tracer
+    assert app._openrouter_files is container.openrouter_files
     assert app._handlers is container.handlers
     # 8 registrations: start, info, myinfo, four /set_* commands, unified handler.
     assert container.bot.message_handler.call_count == 8
@@ -139,6 +142,35 @@ def test_run_sweeps_leftover_temp_files_before_polling(mocker):
 
     mock_clean_up.assert_called_once_with(all_downloads=True)
     fakes.bot.infinity_polling.assert_called_once_with(timeout=20)
+
+
+def test_run_polls_while_the_upload_sweep_is_still_running(mocker):
+    """run() sweeps uploads on a daemon thread, so a slow sweep delays no reply."""
+    app, fakes = make_app(mocker)
+    mocker.patch("main.signal.signal")
+    mocker.patch("main.clean_up")
+    started, polled = Event(), Event()
+    sweep = {}
+
+    def slow_sweep():
+        sweep["daemon"] = current_thread().daemon
+        started.set()
+        sweep["polled_meanwhile"] = polled.wait(timeout=5)
+        sweep["done"].set()
+
+    def poll(**_kwargs):
+        assert started.wait(timeout=5)
+        polled.set()
+
+    sweep["done"] = Event()
+    fakes.openrouter_files.sweep_leftovers_forever.side_effect = slow_sweep
+    fakes.bot.infinity_polling.side_effect = poll
+
+    app.run()
+
+    assert sweep["done"].wait(timeout=10)
+    assert sweep["daemon"]
+    assert sweep["polled_meanwhile"]
 
 
 def test_main_shuts_down_after_sigterm_stops_polling(mocker):

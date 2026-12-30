@@ -114,12 +114,8 @@ class Summarizer:
         finally:
             try:
                 self._openrouter_files.delete(file_id)
-            except Exception as e:
-                logger.warning(
-                    "Failed to delete OpenRouter file %s: %s",
-                    file_id,
-                    e,
-                )
+            except Exception:
+                logger.exception("Failed to delete OpenRouter file %s", file_id)
 
     @retry(
         stop=stop_after_attempt(2),

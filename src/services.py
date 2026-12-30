@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 from langfuse import propagate_attributes
 from limits import parse as parse_rate_limit
@@ -147,6 +148,15 @@ class QuotaManager:
 class OpenRouterFiles:
     """Uploads documents to OpenRouter's Files API and deletes them afterwards."""
 
+    # See architecture.md → *A failed delete is swept within hours*.
+    _NAME_PREFIX: ClassVar[str] = "ai-summarizer-telegram-bot-"
+    _UPLOAD_NAME_RE: ClassVar[re.Pattern[str]] = re.compile(
+        rf"{_NAME_PREFIX}[0-9a-f]{{8}}(-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}}",
+    )
+    _LEFTOVER_AGE_SECONDS: ClassVar[int] = 3600
+    _SWEEP_TIMEOUT_SECONDS: ClassVar[float] = 10.0
+    _SWEEP_INTERVAL_SECONDS: ClassVar[int] = 3600
+
     def __init__(self, client: OpenAI) -> None:
         """Store the injected `openai` client, pointed at OpenRouter."""
         self._client = client
@@ -156,7 +166,7 @@ class OpenRouterFiles:
         path = Path(file)
         with path.open("rb") as handle:
             uploaded = self._client.files.create(
-                file=(path.name, handle, mime_type),
+                file=(f"{self._NAME_PREFIX}{path.name}", handle, mime_type),
                 purpose="user_data",
             )
         return uploaded.id
@@ -164,6 +174,37 @@ class OpenRouterFiles:
     def delete(self, file_id: str) -> None:
         """Delete an uploaded file; OpenRouter never expires one on its own."""
         self._client.files.delete(file_id)
+
+    def delete_leftovers(self) -> None:
+        """Delete the bot's own old uploads; a failure is logged, never raised."""
+        files = self._client.with_options(timeout=self._SWEEP_TIMEOUT_SECONDS).files
+        created_before = time.time() - self._LEFTOVER_AGE_SECONDS
+        # Collected first: the page cursor is a file id, which must still exist.
+        leftovers: list[str] = []
+        try:
+            for file in files.list():
+                if (
+                    self._UPLOAD_NAME_RE.fullmatch(file.filename)
+                    and file.created_at < created_before
+                ):
+                    leftovers.append(file.id)  # noqa: PERF401
+        except Exception:
+            # The files found before the failure are still deleted below.
+            logger.exception("Failed to list leftover OpenRouter files")
+        for file_id in leftovers:
+            try:
+                files.delete(file_id)
+            except Exception:
+                logger.exception(
+                    "Failed to delete leftover OpenRouter file %s",
+                    file_id,
+                )
+
+    def sweep_leftovers_forever(self) -> None:
+        """Run `delete_leftovers` now and then every hour; never returns."""
+        while True:
+            self.delete_leftovers()
+            time.sleep(self._SWEEP_INTERVAL_SECONDS)
 
 
 class Tracer:
