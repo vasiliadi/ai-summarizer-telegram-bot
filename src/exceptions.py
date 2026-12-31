@@ -31,6 +31,10 @@ class PodcastAudioTooLargeError(ValueError):
     """Exception raised when a podcast episode's audio is over the size limit."""
 
 
+class DownloadTooSlowError(ValueError):
+    """Exception raised when a streamed download runs past the total time limit."""
+
+
 class PlaylistNotSupportedError(ValueError):
     """Exception raised when a YouTube link is a playlist or channel, not a video."""
 

@@ -130,7 +130,7 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `container.py` | `Container` + `build_container()` — the composition root; wires every collaborator to `config`'s clients. `Container` carries only the six roots `BotApp` holds (`bot`, `quota_manager`, `tracer`, `openrouter_files`, `user_repo`, `handlers`); the rest of the graph is reached through `handlers`. |
 | `database.py` | `UserRepository` — users table access (SQLAlchemy + Postgres). |
 | `models.py` | `UsersOrm` — the single `users` table (id, approval, per-user settings, `daily_limit`). |
-| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `PodcastAudioNotFoundError`, `PodcastAudioTooLargeError`, `PlaylistNotSupportedError` and `LiveStreamNotSupportedError` (all `ValueError`s), `TranscriptionError`. |
+| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `PodcastAudioNotFoundError`, `PodcastAudioTooLargeError`, `DownloadTooSlowError`, `PlaylistNotSupportedError` and `LiveStreamNotSupportedError` (all `ValueError`s), `TranscriptionError`. |
 | `config.py` | All third-party clients (by design — see Cross-cutting patterns) + the `MODEL_SPECS` registry, labels, defaults, limits, constants. Side-effectful import (Sentry, logging, env). |
 | `prompts.py` | `PROMPTS` (strategy templates) + `SYSTEM_INSTRUCTION` + `prompt_version` (short hash over both, for trace metadata). |
 | `domain.py` | `PrefixedText` + `format_prefixed_summary` — source-provenance prefixing. `SummarySettings` — the per-request settings every `Summarizer` entry point takes. |
@@ -280,11 +280,16 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 - **Retries.** Network/model calls use `tenacity` `@retry`; persistent failure
   surfaces as `RetryError`, which `handle_message` maps to a user-facing
   "try again later" message. Other mapped errors: `LimitExceededError`,
-  `WebParseError`, `SubtitleError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL), `PodcastAudioTooLargeError`, `ShareLinkResolveError`, `PlaylistNotSupportedError`, `LiveStreamNotSupportedError`. All exceptions except `SubtitleError` (see *Subtitle files are summarized as text*) and the last four, which are expected refusals, are sent to Sentry via `capture_exception`.
+  `WebParseError`, `SubtitleError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL), `PodcastAudioTooLargeError`, `DownloadTooSlowError`, `ShareLinkResolveError`, `PlaylistNotSupportedError`, `LiveStreamNotSupportedError`. All exceptions except `SubtitleError` (see *Subtitle files are summarized as text*) and the last five, which are expected refusals, are sent to Sentry via `capture_exception`.
 - **A streamed download's timeout is not a total.** With `stream=True`, curl_cffi's `(connect, read)`
   tuple sets a connect limit plus a stall limit (no bytes for connect + read seconds), never a cap on
   the whole transfer. So `Downloader` retries `Timeout` like a connection error: it means a stuck
   host, not a large file. The 30 s connect limit keeps three attempts against a dead host short.
+  A host that keeps dripping bytes never trips the stall limit and would hold one of telebot's two
+  worker threads, so `_stream_to_file` also checks a deadline (`Downloader._MAX_SECONDS`, 45 minutes
+  including redirects) on every chunk and raises `DownloadTooSlowError`, which is not retried. curl's
+  own total limit (`TIMEOUT_MS`) is **rejected**: it raises `Timeout`, so the slow host would get
+  three attempts.
 - **A retry moves to the next proxy.** `Summarizer.summarize` builds one `proxy_rotation()` per
   YouTube request and passes it down the whole chain — `ApiBackend`, then `YtDlpBackend`, then
   `download_yt` — whose `@retry`-wrapped bodies draw `next()` on each attempt. Every attempt, across
@@ -491,8 +496,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     `raise_for_status` accepts 3xx. Audio hosts chain through
     tracking redirects, so checking only the first URL is not enough: the request to a
     private hop would already have been sent. An audio file over 500 MiB
-    (`Downloader._MAX_BYTES`) is deleted and refused with `PodcastAudioTooLargeError`: a streamed request has no total time
-    limit, so an endless body would fill the disk. Pocket Casts UUIDs are lowercased before the
+    (`Downloader._MAX_BYTES`) is deleted and refused with `PodcastAudioTooLargeError`: an endless
+    body would otherwise fill the disk. Pocket Casts UUIDs are lowercased before the
     episode lookup, as the API lists them in lowercase.
 - **Redirects are resolved before parsing, behind an SSRF guard.** `UrlResolver.resolve` sends
   streamed, browser-impersonated GETs on one session through one proxy (bodies never read) and

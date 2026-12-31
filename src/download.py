@@ -4,6 +4,7 @@ import contextlib
 import json
 import logging
 import math
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast
 from urllib.parse import parse_qs, urljoin, urlsplit
@@ -24,6 +25,7 @@ from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
 from exceptions import (
+    DownloadTooSlowError,
     LiveStreamNotSupportedError,
     PlaylistNotSupportedError,
     PodcastAudioNotFoundError,
@@ -53,6 +55,7 @@ class Downloader:
 
     _MAX_REQUESTS: ClassVar[int] = 10
     _MAX_BYTES: ClassVar[int] = 500 * 1024 * 1024
+    _MAX_SECONDS: ClassVar[int] = 45 * 60
     _REDIRECT_CODES: ClassVar[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
 
     def __init__(self, tg_api_token: str) -> None:
@@ -113,7 +116,9 @@ class Downloader:
         With `public_only`, redirects are followed one hop at a time and every hop
         must pass `pin_public_url` before it is requested.
         """
-        # See architecture.md → *Podcast pages give the audio URL*.
+        # See architecture.md → *Podcast pages give the audio URL* and
+        # *A streamed download's timeout is not a total*.
+        deadline = time.monotonic() + cls._MAX_SECONDS
         for _ in range(cls._MAX_REQUESTS):
             pins = pin_public_url(url) if public_only else None
             if public_only and pins is None:
@@ -154,6 +159,10 @@ class Downloader:
                                 limit = cls._MAX_BYTES // 1024**2
                                 msg = f"The episode's audio is over {limit} MB."
                                 raise PodcastAudioTooLargeError(msg)  # noqa: TRY301
+                            if time.monotonic() > deadline:
+                                limit = cls._MAX_SECONDS // 60
+                                msg = f"The download took over {limit} minutes."
+                                raise DownloadTooSlowError(msg)  # noqa: TRY301
                             if chunk:
                                 f.write(chunk)
                 except Exception:
@@ -249,6 +258,7 @@ class Downloader:
             PodcastAudioNotFoundError: If the page or feed gives no audio URL, or
                 the audio URL or one of its redirects is not a public address.
             PodcastAudioTooLargeError: If the audio is over `_MAX_BYTES`.
+            DownloadTooSlowError: If the download takes over `_MAX_SECONDS`.
             TypeError: If the audio URL found is not a string.
             HTTPError: If the HTTP request fails.
             RetryError: If SSL/connection/timeout failures persist after retries.
@@ -361,6 +371,7 @@ class Downloader:
 
         Raises:
             ValueError: If the Telegram file path is missing.
+            DownloadTooSlowError: If the download takes over `_MAX_SECONDS`.
             RetryError: If SSL/connection/timeout failures persist after retries.
 
         """

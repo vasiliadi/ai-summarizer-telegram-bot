@@ -9,6 +9,7 @@ from yt_dlp.utils import DownloadError
 
 from download import Downloader
 from exceptions import (
+    DownloadTooSlowError,
     LiveStreamNotSupportedError,
     PlaylistNotSupportedError,
     PodcastAudioNotFoundError,
@@ -759,6 +760,33 @@ def test_stream_to_file_public_only_follows_public_redirects(
         final_pins,
     ]
     mock_open().write.assert_called_once_with(b"audio")
+
+
+def test_download_podcast_cuts_off_a_slow_drip_without_retrying(
+    mocker,
+    downloader,
+    tmp_path,
+):
+    """Test an endless slow body stops at the time limit, once, leaving no file."""
+    dest = tmp_path / "ep.mp3"
+    mocker.patch("download.generate_temporary_name", return_value=str(dest))
+    mocker.patch.object(
+        Downloader,
+        "_source_tag_audio_url",
+        return_value="https://a.link/ep.mp3",
+    )
+    clock = itertools.count(step=Downloader._MAX_SECONDS // 3)
+    mocker.patch("download.time.monotonic", side_effect=lambda: next(clock))
+    response = _audio_response(mocker)
+    response.iter_content.return_value = itertools.repeat(b"a", 100)
+    mock_get = mocker.patch("download.requests.get", return_value=response)
+
+    with pytest.raises(DownloadTooSlowError, match="over 45 minutes"):
+        downloader.download_podcast("https://overcast.fm/+AA8GVBlKoJo", "overcast")
+
+    assert not dest.exists()
+    mock_get.assert_called_once()
+    response.close.assert_called_once_with()
 
 
 def test_stream_to_file_deletes_a_file_over_the_size_limit(
