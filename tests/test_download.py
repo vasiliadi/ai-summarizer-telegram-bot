@@ -745,7 +745,7 @@ def test_stream_to_file_public_only_follows_public_redirects(
     final_pins,
 ):
     """Test each audio redirect hop is requested with redirects off, then streamed."""
-    public_urls.side_effect = lambda u: OTHER_PINS if "b.link" in u else PINS
+    public_urls.side_effect = lambda u, _deadline: OTHER_PINS if "b.link" in u else PINS
     mock_get = mocker.patch(
         "download.requests.get",
         side_effect=[
@@ -806,6 +806,60 @@ def test_download_podcast_too_slow_is_not_retried(mocker, downloader, tmp_path):
     response.close.assert_called_once_with()
 
 
+@pytest.mark.parametrize("left", [0, Downloader._RETRY_WAIT])
+def test_download_podcast_no_retry_too_close_to_the_deadline(
+    mocker,
+    downloader,
+    tmp_path,
+    left,
+):
+    """Test a late reset ends the download: the retry would start past the deadline."""
+    mock_sleep = mocker.patch("time.sleep")
+    dest = tmp_path / "ep.mp3"
+    mocker.patch("download.generate_temporary_name", return_value=str(dest))
+    clock = [1000.0]
+    mocker.patch("time.monotonic", side_effect=lambda: clock[0])
+    page = _page(mocker, b'<audio><source src="https://a.link/ep.mp3"></audio>')
+    audio = _audio_response(mocker)
+    audio.iter_content.return_value = _slow_then(
+        clock,
+        Downloader._MAX_SECONDS - left,
+        RequestsConnectionError("curl: (56) Connection reset by peer"),
+    )
+    mock_get = mocker.patch("download.requests.get", side_effect=[page, audio])
+
+    with pytest.raises(DownloadTooSlowError):
+        downloader.download_podcast("https://overcast.fm/+AA8GVBlKoJo", "overcast")
+
+    assert mock_get.call_count == 2
+    mock_sleep.assert_not_called()
+
+
+def test_download_podcast_page_request_gets_the_time_left(mocker, downloader):
+    """Test a late retry's page request is cut to the deadline and ends as too slow."""
+    mocker.patch("time.sleep")  # suppress tenacity wait between retries
+    clock = [1000.0]
+    mocker.patch("time.monotonic", side_effect=lambda: clock[0])
+    left = 12
+
+    def get(*_args, **_kwargs):
+        if mock_get.call_count == 1:
+            clock[0] += Downloader._MAX_SECONDS - left
+        else:
+            clock[0] += left
+        raise Timeout("curl: (28) Operation timed out")
+
+    mock_get = mocker.patch("download.requests.get", side_effect=get)
+
+    with pytest.raises(DownloadTooSlowError):
+        downloader.download_podcast("https://overcast.fm/+AA8GVBlKoJo", "overcast")
+
+    limits = [
+        c.kwargs["curl_options"][CurlOpt.TIMEOUT_MS] for c in mock_get.call_args_list
+    ]
+    assert limits == [Downloader._PAGE_SECONDS * 1000, left * 1000]
+
+
 def test_download_tg_retries_share_one_deadline(mocker, downloader, tmp_path):
     """Test a retry after a late reset gets only the time that is left."""
     mocker.patch("time.sleep")  # suppress tenacity wait between retries
@@ -861,7 +915,7 @@ def test_stream_to_file_public_only_refuses_private_redirect(
     public_urls,
 ):
     """Test a redirect to an internal address is refused before it is requested."""
-    public_urls.side_effect = lambda u: None if "10.0.0.1" in u else PINS
+    public_urls.side_effect = lambda u, _deadline: None if "10.0.0.1" in u else PINS
     mock_get = mocker.patch(
         "download.requests.get",
         return_value=_audio_response(mocker, status=302, location="http://10.0.0.1/"),

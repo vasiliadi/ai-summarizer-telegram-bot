@@ -26,6 +26,7 @@ from parsing import (
 from utils import pin_public_url
 
 PINS = {CurlOpt.RESOLVE: ["*:443:93.184.216.34"], CurlOpt.PROXY: ""}
+NO_DEADLINE = 1e9
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -378,7 +379,7 @@ def test_parse_resolves_url_before_extracting(mocker):
 
 def test_is_public_returns_false_for_missing_hostname():
     """pin_public_url returns None when the URL has no hostname."""
-    assert pin_public_url("https:///path") is None
+    assert pin_public_url("https:///path", NO_DEADLINE) is None
 
 
 @pytest.mark.parametrize(
@@ -391,7 +392,7 @@ def test_is_public_rejects_non_http_schemes(mocker, url):
         "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("93.184.216.34", 0))],
     )
-    assert pin_public_url(url) is None
+    assert pin_public_url(url, NO_DEADLINE) is None
 
 
 def test_is_public_returns_true_for_public_ip(mocker):
@@ -400,7 +401,7 @@ def test_is_public_returns_true_for_public_ip(mocker):
         "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("93.184.216.34", 0))],
     )
-    assert pin_public_url("https://example.com/article") == PINS
+    assert pin_public_url("https://example.com/article", NO_DEADLINE) == PINS
 
 
 def test_is_public_returns_false_for_private_ip(mocker):
@@ -409,7 +410,7 @@ def test_is_public_returns_false_for_private_ip(mocker):
         "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("192.168.1.1", 0))],
     )
-    assert pin_public_url("https://internal.example.com/") is None
+    assert pin_public_url("https://internal.example.com/", NO_DEADLINE) is None
 
 
 def test_is_public_returns_false_for_loopback(mocker):
@@ -418,7 +419,7 @@ def test_is_public_returns_false_for_loopback(mocker):
         "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("127.0.0.1", 0))],
     )
-    assert pin_public_url("http://localhost/admin") is None
+    assert pin_public_url("http://localhost/admin", NO_DEADLINE) is None
 
 
 def test_is_public_returns_false_for_link_local(mocker):
@@ -427,13 +428,15 @@ def test_is_public_returns_false_for_link_local(mocker):
         "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("169.254.169.254", 0))],
     )
-    assert pin_public_url("http://169.254.169.254/latest/meta-data/") is None
+    assert (
+        pin_public_url("http://169.254.169.254/latest/meta-data/", NO_DEADLINE) is None
+    )
 
 
 def test_is_public_returns_false_when_dns_fails(mocker):
     """pin_public_url returns None when DNS resolution raises OSError."""
     mocker.patch("utils.socket.getaddrinfo", side_effect=OSError("NXDOMAIN"))
-    assert pin_public_url("https://nonexistent.invalid/") is None
+    assert pin_public_url("https://nonexistent.invalid/", NO_DEADLINE) is None
 
 
 def test_is_public_returns_false_on_invalid_idna_hostname(mocker):
@@ -442,7 +445,7 @@ def test_is_public_returns_false_on_invalid_idna_hostname(mocker):
         "utils.socket.getaddrinfo",
         side_effect=UnicodeError("label empty or too long"),
     )
-    assert pin_public_url("http://" + "a" * 64 + ".com/") is None
+    assert pin_public_url("http://" + "a" * 64 + ".com/", NO_DEADLINE) is None
 
 
 def test_is_public_returns_false_when_any_addr_is_private(mocker):
@@ -454,7 +457,7 @@ def test_is_public_returns_false_when_any_addr_is_private(mocker):
             (None, None, None, None, ("10.0.0.1", 0)),
         ],
     )
-    assert pin_public_url("https://example.com/") is None
+    assert pin_public_url("https://example.com/", NO_DEADLINE) is None
 
 
 @pytest.mark.parametrize(
@@ -475,7 +478,7 @@ def test_pin_public_url_pins_every_address_on_the_url_port(mocker, url, port):
             (None, None, None, None, ("93.184.216.34", 0)),
         ],
     )
-    assert pin_public_url(url) == {
+    assert pin_public_url(url, NO_DEADLINE) == {
         CurlOpt.RESOLVE: [f"*:{port}:[2606:4700::1111],93.184.216.34"],
         CurlOpt.PROXY: "",
     }
@@ -492,7 +495,7 @@ def test_pin_public_url_checks_the_ipv4_inside_a_nat64_address(mocker, address, 
         "utils.socket.getaddrinfo",
         return_value=[(None, None, None, None, (address, 0, 0, 0))],
     )
-    assert (pin_public_url("https://example.com/") is not None) is public
+    assert (pin_public_url("https://example.com/", NO_DEADLINE) is not None) is public
 
 
 def test_pin_public_url_looks_up_an_absolute_hostname_unchanged(mocker):
@@ -502,19 +505,19 @@ def test_pin_public_url_looks_up_an_absolute_hostname_unchanged(mocker):
         return_value=[(None, None, None, None, ("93.184.216.34", 0))],
     )
 
-    assert pin_public_url("https://example.com./") == PINS
+    assert pin_public_url("https://example.com./", NO_DEADLINE) == PINS
     assert lookup.call_args.args[0] == "example.com."
 
 
 @pytest.mark.parametrize("url", ["https://./", "https://../", "http://localhost./"])
 def test_pin_public_url_rejects_dotted_local_or_empty_hosts(url):
     """pin_public_url still refuses dot-only hosts and an absolute localhost."""
-    assert pin_public_url(url) is None
+    assert pin_public_url(url, NO_DEADLINE) is None
 
 
 def test_pin_public_url_rejects_an_invalid_port():
     """pin_public_url returns None for a port outside the valid range."""
-    assert pin_public_url("https://example.com:99999/") is None
+    assert pin_public_url("https://example.com:99999/", NO_DEADLINE) is None
 
 
 # ---------------------------------------------------------------------------
@@ -748,7 +751,9 @@ def test_resolution_flags_only_a_request_error_as_interrupted(
     resolver = UrlResolver()
     mocker.patch(
         "parsing.pin_public_url",
-        side_effect=lambda u: PINS if public or "10.0.0.1" not in u else None,
+        side_effect=lambda u, _deadline: (
+            PINS if public or "10.0.0.1" not in u else None
+        ),
     )
     mocker.patch("utils.PROXIES", [])
     _patch_get(mocker, side_effect=side_effect(mocker))
@@ -822,12 +827,25 @@ def test_resolve_connects_only_to_the_checked_addresses(mocker, monkeypatch):
     assert hosts == [f"first.invalid:{port}", f"second.invalid:{port}"]
 
 
+def test_resolution_reports_a_dns_timeout_as_interrupted(mocker, caplog):
+    """Test a first lookup that hits the deadline is transient and sends nothing."""
+    mocker.patch("parsing.pin_public_url", side_effect=curl_errors.Timeout("dns"))
+    session = mocker.patch("parsing.requests.Session")
+
+    with caplog.at_level(logging.WARNING, logger="parsing"):
+        result = UrlResolver().resolution(SECRET_URL)
+
+    assert (result.url, result.interrupted) == (SECRET_URL, True)
+    assert "s3cr3t" not in caplog.text
+    session.assert_not_called()
+
+
 def test_resolve_pins_each_hop_to_its_own_addresses(mocker):
     """Test a redirect hop is requested with its own pins, not the previous hop's."""
     final_pins = {CurlOpt.RESOLVE: ["*:443:93.184.216.35"], CurlOpt.PROXY: ""}
     mocker.patch(
         "parsing.pin_public_url",
-        side_effect=lambda u: final_pins if "b.example" in u else PINS,
+        side_effect=lambda u, _deadline: final_pins if "b.example" in u else PINS,
     )
     mocker.patch("utils.PROXIES", [])
     session = mocker.patch(
@@ -882,7 +900,7 @@ def test_resolve_blocks_non_public_initial_url(mocker, caplog):
     resolver = UrlResolver()
     mocker.patch(
         "parsing.pin_public_url",
-        side_effect=lambda u: None if u == "http://192.168.1.1/" else PINS,
+        side_effect=lambda u, _deadline: None if u == "http://192.168.1.1/" else PINS,
     )
     mock_get = _patch_get(mocker)
 
@@ -900,7 +918,7 @@ def test_resolve_never_requests_a_private_redirect_hop(mocker, caplog):
     metadata = "http://169.254.169.254/latest/meta-data/"
     mocker.patch(
         "parsing.pin_public_url",
-        side_effect=lambda u: None if u == metadata else PINS,
+        side_effect=lambda u, _deadline: None if u == metadata else PINS,
     )
     mocker.patch("utils.PROXIES", [])
     mock_get = _patch_get(

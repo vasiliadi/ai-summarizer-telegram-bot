@@ -291,8 +291,11 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   deadline shared by all redirects and retries: `_MAX_SECONDS` is 45 minutes in `Downloader`, 60 s in
   `UrlResolver` and `PocketCastsTranscriber`. Checking the clock between chunks instead is
   **rejected**: a gzip body of empty blocks counts as traffic but yields no chunk, and curl_cffi does
-  not even return from `get` before the first one. `Downloader` turns a `Timeout` past its deadline
-  into `DownloadTooSlowError`, which is not retried.
+  not even return from `get` before the first one. curl does not see the DNS lookup of the SSRF
+  check, and `getaddrinfo` takes no timeout, so `pin_public_url` runs it on a thread and raises
+  `Timeout` at the deadline; the abandoned thread ends with the system resolver's own timeout.
+  In `Downloader` the deadline also covers the episode page or feed request, and a failure too close
+  to it for another attempt becomes `DownloadTooSlowError` instead of a retry.
 - **A retry moves to the next proxy.** `Summarizer.summarize` builds one `proxy_rotation()` per
   YouTube request and passes it down the whole chain — `ApiBackend`, then `YtDlpBackend`, then
   `download_yt` — whose `@retry`-wrapped bodies draw `next()` on each attempt. Every attempt, across

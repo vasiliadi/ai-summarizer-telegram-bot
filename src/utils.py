@@ -12,12 +12,14 @@ import socket
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from curl_cffi import CurlOpt
+from curl_cffi.requests.exceptions import Timeout
 
 from config import (
     APPLE_PODCASTS_HOST,
@@ -151,11 +153,37 @@ def _is_global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return ip.is_global
 
 
-def pin_public_url(url: str) -> dict[CurlOpt, list[str] | str] | None:
+def _addresses(hostname: str, deadline: float) -> list[str]:
+    """Look `hostname` up on a thread, because getaddrinfo takes no timeout."""
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        lookup = pool.submit(
+            socket.getaddrinfo,
+            hostname,
+            None,
+            type=socket.SOCK_STREAM,
+        )
+        results = lookup.result(timeout=max(0.0, deadline - time.monotonic()))
+    except TimeoutError as e:
+        msg = "DNS lookup ran past the deadline"
+        raise Timeout(msg) from e
+    finally:
+        pool.shutdown(wait=False)
+    return [str(addr[4][0]) for addr in results]
+
+
+def pin_public_url(
+    url: str,
+    deadline: float,
+) -> dict[CurlOpt, list[str] | str] | None:
     """Return curl options pinning `url` to its checked IPs, or None if not public.
 
     Public means http(s) with a host that resolves only to global addresses. See
     architecture.md → *Checked addresses are pinned*.
+
+    Raises:
+        Timeout: If the DNS lookup runs past `deadline`, a `time.monotonic()` value.
+
     """
     try:
         parts = urlsplit(url)
@@ -169,11 +197,13 @@ def pin_public_url(url: str) -> dict[CurlOpt, list[str] | str] | None:
     if port is None:
         port = 443 if parts.scheme == "https" else 80
     try:
-        results = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
+        addresses = _addresses(hostname, deadline)
+    except Timeout:
+        raise  # an OSError too, but it says nothing about the host
     except OSError, UnicodeError:
         # UnicodeError: getaddrinfo rejects invalid/over-long IDNA labels.
         return None
-    ips = [ipaddress.ip_address(addr[4][0]) for addr in results]
+    ips = [ipaddress.ip_address(address) for address in addresses]
     if not ips or not all(_is_global(ip) for ip in ips):
         return None
     pinned = ",".join(f"[{ip}]" if ip.version == 6 else str(ip) for ip in ips)  # noqa: PLR2004

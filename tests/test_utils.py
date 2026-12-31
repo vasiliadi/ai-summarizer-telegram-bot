@@ -1,11 +1,13 @@
 import itertools
 import logging
 import os
+import threading
 import time
 from uuid import UUID
 
 import pytest
 from curl_cffi import CurlOpt
+from curl_cffi.requests.exceptions import Timeout
 
 import utils
 from utils import (
@@ -20,6 +22,8 @@ from utils import (
     srt_to_text,
     with_total_timeout,
 )
+
+NO_DEADLINE = 1e9
 
 
 @pytest.mark.parametrize(
@@ -371,9 +375,24 @@ def test_clean_up_all_downloads_goes_on_after_a_failure(temp_dir, mocker, caplog
     assert f"Failed to remove temp file {stuck}" in caplog.text
 
 
+def test_pin_public_url_stops_waiting_for_dns_at_the_deadline(mocker):
+    """Test a hung lookup raises Timeout rather than reading as a non-public host."""
+    release = threading.Event()
+    mocker.patch(
+        "utils.socket.getaddrinfo",
+        side_effect=lambda *_a, **_k: release.wait(5),
+    )
+
+    try:
+        with pytest.raises(Timeout, match="DNS"):
+            utils.pin_public_url("https://slow.example/", time.monotonic() + 0.05)
+    finally:
+        release.set()
+
+
 def test_pin_public_url_rejects_unparseable_authority():
     """Test a bracket-malformed URL is reported as not public instead of raising."""
-    assert utils.pin_public_url("https://[") is None
+    assert utils.pin_public_url("https://[", NO_DEADLINE) is None
 
 
 def test_pocketcasts_uuids_are_lowercased():

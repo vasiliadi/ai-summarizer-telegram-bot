@@ -1236,7 +1236,7 @@ def test_pocketcasts_transcript_refuses_non_public_url(mocker):
     )
     mocker.patch(
         "transcription.pin_public_url",
-        side_effect=lambda u: None if "169.254" in u else PINS,
+        side_effect=lambda u, _deadline: None if "169.254" in u else PINS,
     )
 
     with pytest.raises(FetchTranscriptError, match="not a public address") as exc_info:
@@ -1271,7 +1271,7 @@ def test_pocketcasts_transcript_follows_public_redirects(
 
     mocker.patch(
         "transcription.pin_public_url",
-        side_effect=lambda u: OTHER_PINS if "//u/" in u else PINS,
+        side_effect=lambda u, _deadline: OTHER_PINS if "//u/" in u else PINS,
     )
 
     result = PocketCastsTranscriber().get_transcript(PC_URL)
@@ -1294,7 +1294,7 @@ def test_pocketcasts_transcript_refuses_redirect_to_private_host(mocker):
     )
     mocker.patch(
         "transcription.pin_public_url",
-        side_effect=lambda u: None if "10.0.0.1" in u else PINS,
+        side_effect=lambda u, _deadline: None if "10.0.0.1" in u else PINS,
     )
 
     with pytest.raises(FetchTranscriptError, match="not a public address"):

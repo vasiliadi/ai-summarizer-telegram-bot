@@ -247,12 +247,16 @@ class UrlResolver:
         See architecture.md → *Redirects are resolved before parsing, behind an SSRF
         guard*.
         """
-        pins = pin_public_url(url)
+        deadline = time.monotonic() + self._MAX_SECONDS
+        try:
+            pins = pin_public_url(url, deadline)
+        except Timeout:
+            logger.warning("DNS lookup timed out for %s", redact_url(url))
+            return Resolution(url, interrupted=True)
         if pins is None:
             logger.warning("Blocked non-public URL: %s", redact_url(url))
             return Resolution(url, interrupted=False)
         proxies = proxy_rotation()
-        deadline = time.monotonic() + self._MAX_SECONDS
         # Every URL that passed the guard, with its pinned addresses, in order.
         hops = [(url, pins)]
         attempt = 0
@@ -317,7 +321,7 @@ class UrlResolver:
                 target = self._redirect_target(session, current, proxy)
                 if target is None:
                     return self._resolved(url, current)
-                target_pins = pin_public_url(target)
+                target_pins = pin_public_url(target, deadline)
                 if target_pins is None:
                     logger.warning(
                         "Blocked redirect to non-public host: %s -> %s",

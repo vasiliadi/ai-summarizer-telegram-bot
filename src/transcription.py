@@ -559,7 +559,7 @@ class PocketCastsTranscriber:
         # See architecture.md → *Podcast pages give the audio URL*.
         deadline = time.monotonic() + cls._MAX_SECONDS
         for _ in range(cls._MAX_REQUESTS):
-            pins = pin_public_url(url)
+            pins = pin_public_url(url, deadline)
             if pins is None:
                 msg = f"Transcript URL is not a public address: {redact_url(url)}"
                 raise FetchTranscriptError(msg)
