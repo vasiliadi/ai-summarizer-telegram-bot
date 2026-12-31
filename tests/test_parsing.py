@@ -845,7 +845,10 @@ def test_resolve_pins_each_hop_to_its_own_addresses(mocker):
     session.get.side_effect = get
 
     assert UrlResolver().resolve("https://a.example/x") == "https://b.example/final"
-    assert used == [PINS, final_pins]
+    assert used == [
+        {**PINS, CurlOpt.TIMEOUT_MS: mocker.ANY},
+        {**final_pins, CurlOpt.TIMEOUT_MS: mocker.ANY},
+    ]
 
 
 def test_resolve_does_not_pin_through_a_proxy(mocker):
@@ -859,7 +862,7 @@ def test_resolve_does_not_pin_through_a_proxy(mocker):
 
     UrlResolver().resolve("https://example.com/article")
 
-    assert session.curl_options == {}
+    assert session.curl_options == {CurlOpt.TIMEOUT_MS: mocker.ANY}
 
 
 def test_resolve_passes_its_timeout(mocker):

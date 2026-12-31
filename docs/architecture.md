@@ -134,7 +134,7 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `config.py` | All third-party clients (by design — see Cross-cutting patterns) + the `MODEL_SPECS` registry, labels, defaults, limits, constants. Side-effectful import (Sentry, logging, env). |
 | `prompts.py` | `PROMPTS` (strategy templates) + `SYSTEM_INSTRUCTION` + `prompt_version` (short hash over both, for trace metadata). |
 | `domain.py` | `PrefixedText` + `format_prefixed_summary` — source-provenance prefixing. `SummarySettings` — the per-request settings every `Summarizer` entry point takes. |
-| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `pin_public_url` (the SSRF check, returning the curl options that pin the checked addresses), the Pocket Casts URL and episode-list helpers, the SRT helpers (`is_srt_document`, `srt_to_text`), `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
+| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `pin_public_url` (the SSRF check, returning the curl options that pin the checked addresses), `with_total_timeout` (caps a streamed request's total time), the Pocket Casts URL and episode-list helpers, the SRT helpers (`is_srt_document`, `srt_to_text`), `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
 | `redaction.py` | `redact_url` and `redact_text` for logs and exceptions, and the Sentry hooks built on them (`redact_event`, `redact_log`). Imports nothing from `src/`, so `config.py` can use it. |
 | `scripts/cron.py` | Modal serverless cron — clears the bot's per-user daily request-limit counters (`RPD`) in Valkey at midnight UTC, resetting every user's daily budget. |
 | `scripts/db.py` | Standalone bootstrap script — creates the `users` table via its own `Base`/engine (separate from `src/models.py`); runs `create_all` at import. |
@@ -286,10 +286,13 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   the whole transfer. So `Downloader` retries `Timeout` like a connection error: it means a stuck
   host, not a large file. The 30 s connect limit keeps three attempts against a dead host short.
   A host that keeps dripping bytes never trips the stall limit and would hold one of telebot's two
-  worker threads, so `_stream_to_file` also checks a deadline (`Downloader._MAX_SECONDS`, 45 minutes
-  including redirects) on every chunk and raises `DownloadTooSlowError`, which is not retried. curl's
-  own total limit (`TIMEOUT_MS`) is **rejected**: it raises `Timeout`, so the slow host would get
-  three attempts.
+  worker threads. So every streamed request to a host a user can choose takes its `curl_options` from
+  `with_total_timeout`, which sets curl's own total limit (`TIMEOUT_MS`) to the time left until a
+  deadline shared by all redirects and retries: `_MAX_SECONDS` is 45 minutes in `Downloader`, 60 s in
+  `UrlResolver` and `PocketCastsTranscriber`. Checking the clock between chunks instead is
+  **rejected**: a gzip body of empty blocks counts as traffic but yields no chunk, and curl_cffi does
+  not even return from `get` before the first one. `Downloader` turns a `Timeout` past its deadline
+  into `DownloadTooSlowError`, which is not retried.
 - **A retry moves to the next proxy.** `Summarizer.summarize` builds one `proxy_rotation()` per
   YouTube request and passes it down the whole chain — `ApiBackend`, then `YtDlpBackend`, then
   `download_yt` — whose `@retry`-wrapped bodies draw `next()` on each attempt. Every attempt, across
@@ -469,7 +472,7 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     feed puts the original first, translations after), picks one by type in the web player's
     order (VTT, SRT, JSON, HTML), and passes the file through as is, timestamps included. It decodes by BOM (UTF-16), then the `Content-Type` charset,
     then UTF-8, never lossily: a file that does not decode, like one over 5 MB
-    (`_MAX_BYTES`, read streamed), falls back to the audio download. Decoding with
+    (`_MAX_BYTES`, read streamed) or slower than `_MAX_SECONDS`, falls back to the audio download. Decoding with
     `errors="replace"` is **rejected**: an undeclared CP1251 file came out as replacement
     characters that still passed the empty-text check, so the model got no text and no
     audio fallback ran. The
@@ -511,7 +514,7 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   through the next proxy of `proxy_rotation()`, after `_RETRY_DELAY` (1 s), up to `_ATTEMPTS`
   (3) attempts in all: a proxy that drops the TLS handshake is the usual cause. The proxy only
   changes when two or more are configured. Timeouts are not retried, so a dead site still costs
-  one `_TIMEOUT` before Exa is tried. Any other error, or the last attempt, logs a warning with
+  one `_TIMEOUT` before Exa is tried, and the whole chain at most `_MAX_SECONDS`. Any other error, or the last attempt, logs a warning with
   the traceback and passes on the last hop that passed the check; a chain longer than
   `_MAX_REQUESTS` requests passes on the original URL. Failed requests do not count toward
   that cap.

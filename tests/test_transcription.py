@@ -1280,8 +1280,8 @@ def test_pocketcasts_transcript_follows_public_redirects(
     assert get.call_args_list[2].args[0] == final_url
     assert get.call_args_list[2].kwargs["allow_redirects"] is False
     assert [c.kwargs["curl_options"] for c in get.call_args_list[1:]] == [
-        PINS,
-        final_pins,
+        {**PINS, CurlOpt.TIMEOUT_MS: mocker.ANY},
+        {**final_pins, CurlOpt.TIMEOUT_MS: mocker.ANY},
     ]
 
 

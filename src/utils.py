@@ -4,12 +4,14 @@ import codecs
 import ipaddress
 import itertools
 import logging
+import math
 import os
 import random
 import re
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
@@ -178,6 +180,20 @@ def pin_public_url(url: str) -> dict[CurlOpt, list[str] | str] | None:
     # "*" pins the connection however curl spells the host (IDNA, trailing dot).
     # The empty PROXY turns off environment proxies, whose host "*" would also match.
     return {CurlOpt.RESOLVE: [f"*:{port}:{pinned}"], CurlOpt.PROXY: ""}
+
+
+def with_total_timeout(
+    options: dict[CurlOpt, list[str] | str] | None,
+    deadline: float,
+) -> dict[CurlOpt, list[str] | str | int]:
+    """Return `options` plus a cap on the whole transfer, ending at `deadline`.
+
+    `deadline` is a `time.monotonic()` value. See architecture.md → *A streamed
+    download's timeout is not a total*.
+    """
+    # At least 1: curl reads 0 as no limit.
+    left = max(1, math.ceil((deadline - time.monotonic()) * 1000))
+    return {**(options or {}), CurlOpt.TIMEOUT_MS: left}
 
 
 def is_srt_document(file_name: str | None, mime_type: str | None) -> bool:

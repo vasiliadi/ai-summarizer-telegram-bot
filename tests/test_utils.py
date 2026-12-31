@@ -5,6 +5,7 @@ import time
 from uuid import UUID
 
 import pytest
+from curl_cffi import CurlOpt
 
 import utils
 from utils import (
@@ -17,7 +18,22 @@ from utils import (
     pocketcasts_episode,
     pocketcasts_uuids,
     srt_to_text,
+    with_total_timeout,
 )
+
+
+@pytest.mark.parametrize(
+    ("deadline", "limit"),
+    [(110.0, 10_000), (100.0, 1), (90.0, 1)],
+    ids=["time left", "at the deadline", "past the deadline"],
+)
+def test_with_total_timeout_never_disables_the_limit(mocker, deadline, limit):
+    """Test a spent deadline gives 1 ms, not 0, which curl reads as no limit."""
+    mocker.patch("utils.time.monotonic", return_value=100.0)
+
+    options = with_total_timeout({CurlOpt.PROXY: ""}, deadline)
+
+    assert options == {CurlOpt.PROXY: "", CurlOpt.TIMEOUT_MS: limit}
 
 
 def test_classify_url_uppercase_youtube_host():
