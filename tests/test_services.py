@@ -7,6 +7,7 @@ from limits.storage import MemoryStorage
 from limits.strategies import FixedWindowRateLimiter
 from limits.util import WindowStats
 from openai import APIStatusError, OpenAI
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 import config
 from exceptions import LimitExceededError
@@ -430,6 +431,34 @@ def test_check_quota_precheck_consumes_nothing():
         quota_manager.check_quota(user_id=7, daily_limit=3, quantity=0)
 
     assert quota_manager.get_remaining_quota(user_id=7, daily_limit=3) == 3
+
+
+def test_charge_failure_consumes_without_raising_or_sleeping(mocker):
+    """charge_failure counts a unit, even past both limits, and returns at once."""
+    mock_sleep = mocker.patch("services.time.sleep")
+    limiter = FixedWindowRateLimiter(MemoryStorage())
+    per_minute = parse_rate_limit("1 per minute")
+    quota_manager = QuotaManager(limiter, per_minute)
+
+    quota_manager.charge_failure(user_id=42, daily_limit=2)
+    assert quota_manager.get_remaining_quota(user_id=42, daily_limit=2) == 1
+    assert not limiter.test(per_minute, config.MINUTE_LIMIT_KEY)
+
+    quota_manager.charge_failure(user_id=42, daily_limit=2)
+    quota_manager.charge_failure(user_id=42, daily_limit=2)
+    assert quota_manager.get_remaining_quota(user_id=42, daily_limit=2) == 0
+    mock_sleep.assert_not_called()
+
+
+def test_charge_failure_logs_a_storage_error(mocker, caplog):
+    """A storage error is logged, so it cannot replace the caller's own error."""
+    mock_rate_limiter = mocker.MagicMock()
+    mock_rate_limiter.hit.side_effect = RedisConnectionError("down")
+    quota_manager = QuotaManager(mock_rate_limiter, parse_rate_limit("5 per minute"))
+
+    quota_manager.charge_failure(user_id=42, daily_limit=2)
+
+    assert "Failed to charge user 42" in caplog.text
 
 
 def test_check_quota_sleeps_when_per_minute_limited(mocker):

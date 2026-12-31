@@ -180,7 +180,15 @@ class MessageHandlers:
             self._messenger.send_answer(message, answer)
         elif kind == "web":
             self._check_quota(user)
-            parsed = self._web_parser.parse(url)
+            try:
+                parsed = self._web_parser.parse(url)
+            except Exception:
+                # See architecture.md → *Quota model*.
+                self._quota_manager.charge_failure(
+                    user_id=user.user_id,
+                    daily_limit=user.daily_limit,
+                )
+                raise
             answer = format_prefixed_summary(
                 parsed.prefix,
                 self._summarizer.summarize_text(

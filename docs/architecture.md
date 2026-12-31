@@ -267,7 +267,16 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   or not that model is free. Providers bill failed calls, so quota is counted
   per attempt by design — not a double-charge bug. The pre-check calls `limits`' `test()`,
   never `hit(cost=0)`: a zero-cost hit increments nothing, so an exhausted window still
-  compares ≤ the limit and reads as open.
+  compares ≤ the limit and reads as open. A webpage whose parsing fails with any error, or audio
+  whose transcription ends in `TranscriptionError`, never reaches `summarize_text`, which consumes
+  the unit on success, so `charge_failure` consumes one instead. It counts against the daily and
+  per-minute limits but never raises or sleeps: the paid work is over, and waiting would only delay
+  the error reply and hold one of telebot's two worker threads. A Valkey error there is logged and
+  the unit is lost, so the user still gets the reply for the original failure. Audio refused as over the upload cap
+  is charged too, although nothing was sent. OpenRouter does not document whether a failed
+  transcription is billed (checked 2026-12-30). Reserving a unit before the paid work is
+  **rejected**: messages handled at the same moment can overshoot the daily limit, but only by as
+  many as there are worker threads.
 - **Retries.** Network/model calls use `tenacity` `@retry`; persistent failure
   surfaces as `RetryError`, which `handle_message` maps to a user-facing
   "try again later" message. Other mapped errors: `LimitExceededError`,
@@ -535,7 +544,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   (including an article *about* regional blocking) 0.01–0.03; re-checked on 2026-10-31 after Exa
   dropped HTML tags, plain and tagged text scored the same (blocks 0.98–0.99, articles 0.01); ~0.4 s and ~$0.0002 per 20k-character
   page. Settled: **fail open** (a detector error logs a warning and keeps the text), **no retry on
-  a block page** (outside the backends' `@retry`), **not metered** by `QuotaManager`. A bare
+  a block page** (outside the backends' `@retry`), **no quota unit of its own** (a page both
+  backends fail on costs one unit in all; see *Quota model*). A bare
   marketing shell with no block wording is not a block page and is not caught.
 - **Transcription on OpenRouter.** `AudioTranscriber` sends the compressed Opus file to
   `microsoft/mai-transcribe-2.5` with `audio.transcriptions.create` on `config.openrouter_client`

@@ -2,6 +2,7 @@ import logging
 from types import SimpleNamespace
 
 import pytest
+from tavily.errors import ForbiddenError
 from telebot import types
 
 from config import DEFAULT_MODEL_ID_FOR_SUMMARY
@@ -294,6 +295,13 @@ def test_handle_url_other_http_pattern(message_factory, mocker):
     answer = fakes.messenger.send_answer.call_args.args[1]
     assert answer.startswith("🌐")
     assert "Summary text." in answer
+    # summarize_text consumes the unit, so the handler must only pre-check.
+    fakes.quota_manager.check_quota.assert_called_once_with(
+        user_id=user.user_id,
+        daily_limit=user.daily_limit,
+        quantity=0,
+    )
+    fakes.quota_manager.charge_failure.assert_not_called()
 
 
 def test_handle_url_web_preflight_blocks_before_parse_url(message_factory, mocker):
@@ -311,18 +319,23 @@ def test_handle_url_web_preflight_blocks_before_parse_url(message_factory, mocke
     fakes.summarizer.summarize_text.assert_not_called()
 
 
-def test_handle_url_web_parse_error_skips_summarize(message_factory, mocker):
-    """Test that WebParseError from parse_url short-circuits before summarize_text."""
+@pytest.mark.parametrize("error", [WebParseError("boom"), ForbiddenError("boom")])
+def test_handle_url_web_parse_error_consumes_quota(message_factory, mocker, error):
+    """Test that any failed parse costs one unit and never reaches summarize_text."""
     url = "https://example.com/article"
     msg = message_factory(content_type="text", text=url)
     handlers, fakes = _make_handlers(mocker)
     user = mocker.MagicMock()
-    fakes.web_parser.parse.side_effect = WebParseError("boom")
+    fakes.web_parser.parse.side_effect = error
 
-    with pytest.raises(WebParseError):
+    with pytest.raises(type(error)):
         handlers.handle_url(msg, user, url)
 
     fakes.summarizer.summarize_text.assert_not_called()
+    fakes.quota_manager.charge_failure.assert_called_once_with(
+        user_id=user.user_id,
+        daily_limit=user.daily_limit,
+    )
 
 
 def test_handle_voice_missing_info(message_factory, mocker):
