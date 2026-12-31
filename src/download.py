@@ -4,6 +4,7 @@ import contextlib
 import json
 import logging
 import math
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast
 from urllib.parse import parse_qs, urljoin, urlsplit
@@ -24,6 +25,7 @@ from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
 from exceptions import (
+    DownloadTooSlowError,
     LiveStreamNotSupportedError,
     PlaylistNotSupportedError,
     PodcastAudioNotFoundError,
@@ -34,10 +36,11 @@ from utils import (
     pin_public_url,
     pocketcasts_episode,
     pocketcasts_uuids,
+    with_total_timeout,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Generator, Iterator, Mapping
     from typing import Any
 
     from telebot.types import File
@@ -53,6 +56,9 @@ class Downloader:
 
     _MAX_REQUESTS: ClassVar[int] = 10
     _MAX_BYTES: ClassVar[int] = 500 * 1024 * 1024
+    _MAX_SECONDS: ClassVar[int] = 45 * 60
+    _PAGE_SECONDS: ClassVar[int] = 30
+    _RETRY_WAIT: ClassVar[int] = 10
     _REDIRECT_CODES: ClassVar[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
 
     def __init__(self, tg_api_token: str) -> None:
@@ -100,22 +106,35 @@ class Downloader:
             raise LiveStreamNotSupportedError(msg)
 
     @classmethod
+    @contextlib.contextmanager
+    def _too_slow_after(cls, deadline: float) -> Generator[None]:
+        """Refuse a retry that would start past `deadline`."""
+        try:
+            yield
+        except (SSLError, RequestsConnectionError, Timeout) as e:
+            if time.monotonic() + cls._RETRY_WAIT < deadline:
+                raise
+            msg = f"The download took over {cls._MAX_SECONDS // 60} minutes."
+            raise DownloadTooSlowError(msg) from e
+
+    @classmethod
     def _stream_to_file(  # noqa: C901
         cls,
         url: str,
         dest: str,
         timeout: tuple[float, float] = (30, 120),
         *,
+        deadline: float,
         public_only: bool = False,
     ) -> None:
-        """GET `url` and stream the body to `dest` in 8 KB chunks.
+        """GET `url` and stream the body to `dest`, raising `Timeout` at `deadline`.
 
         With `public_only`, redirects are followed one hop at a time and every hop
         must pass `pin_public_url` before it is requested.
         """
         # See architecture.md → *Podcast pages give the audio URL*.
         for _ in range(cls._MAX_REQUESTS):
-            pins = pin_public_url(url) if public_only else None
+            pins = pin_public_url(url, deadline) if public_only else None
             if public_only and pins is None:
                 msg = "Audio URL is not a public address."
                 raise PodcastAudioNotFoundError(msg)
@@ -126,7 +145,7 @@ class Downloader:
                 verify=True,
                 timeout=timeout,
                 allow_redirects=not public_only,
-                curl_options=pins,
+                curl_options=with_total_timeout(pins, deadline),
             )
             try:
                 if public_only and 300 <= r.status_code < 400:  # noqa: PLR2004
@@ -231,13 +250,6 @@ class Downloader:
                 raise
         return temporary_file_name
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_fixed(10),
-        retry=retry_if_exception_type((SSLError, RequestsConnectionError, Timeout)),
-        before_sleep=before_sleep_log(tenacity_logger, log_level=logging.WARNING),
-        reraise=False,
-    )
     def download_podcast(self, url: str, kind: str) -> str:
         """Find a podcast episode's audio URL and stream the audio to a file.
 
@@ -249,36 +261,53 @@ class Downloader:
             PodcastAudioNotFoundError: If the page or feed gives no audio URL, or
                 the audio URL or one of its redirects is not a public address.
             PodcastAudioTooLargeError: If the audio is over `_MAX_BYTES`.
+            DownloadTooSlowError: If all attempts together take over `_MAX_SECONDS`.
             TypeError: If the audio URL found is not a string.
             HTTPError: If the HTTP request fails.
             RetryError: If SSL/connection/timeout failures persist after retries.
 
         """
+        # Set outside the retried method, so all attempts share it.
+        deadline = time.monotonic() + self._MAX_SECONDS
+        return self._download_podcast(url, kind, deadline)
+
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_fixed(_RETRY_WAIT),
+        retry=retry_if_exception_type((SSLError, RequestsConnectionError, Timeout)),
+        before_sleep=before_sleep_log(tenacity_logger, log_level=logging.WARNING),
+        reraise=False,
+    )
+    def _download_podcast(self, url: str, kind: str, deadline: float) -> str:
         temporary_file_name = generate_temporary_name(ext=".mp3")
-        logger.debug("Parsing URL...")
-        if kind == "pocketcasts":
-            audio_url = self._pocketcasts_audio_url(url)
-        elif kind == "apple_podcasts":
-            audio_url = self._apple_podcasts_audio_url(url)
-        else:
-            audio_url = self._source_tag_audio_url(url, kind.capitalize())
-        logger.debug("URL parsed! Starting download...")
-        self._stream_to_file(
-            requote_uri(audio_url),
-            temporary_file_name,
-            public_only=True,
-        )
+        with self._too_slow_after(deadline):
+            logger.debug("Parsing URL...")
+            if kind == "pocketcasts":
+                audio_url = self._pocketcasts_audio_url(url, deadline)
+            elif kind == "apple_podcasts":
+                audio_url = self._apple_podcasts_audio_url(url, deadline)
+            else:
+                audio_url = self._source_tag_audio_url(url, kind.capitalize(), deadline)
+            logger.debug("URL parsed! Starting download...")
+            self._stream_to_file(
+                requote_uri(audio_url),
+                temporary_file_name,
+                deadline=deadline,
+                public_only=True,
+            )
         logger.debug("File downloaded...")
         return temporary_file_name
 
-    @staticmethod
-    def _fetch(url: str) -> bytes:
+    @classmethod
+    def _fetch(cls, url: str, deadline: float) -> bytes:
         """GET `url` and return the response body."""
+        page_deadline = min(deadline, time.monotonic() + cls._PAGE_SECONDS)
         response = requests.get(
             requote_uri(url),
             impersonate="chrome",
             verify=True,
-            timeout=30,
+            timeout=cls._PAGE_SECONDS,
+            curl_options=with_total_timeout(None, page_deadline),
         )
         try:
             response.raise_for_status()
@@ -287,9 +316,9 @@ class Downloader:
             response.close()
 
     @classmethod
-    def _source_tag_audio_url(cls, url: str, service: str) -> str:
+    def _source_tag_audio_url(cls, url: str, service: str, deadline: float) -> str:
         """Return the `src` of the first `<audio>`'s `<source>` on an episode page."""
-        soup = BeautifulSoup(cls._fetch(url), "html.parser")
+        soup = BeautifulSoup(cls._fetch(url, deadline), "html.parser")
         source_tag = soup.select_one("audio source")
         if source_tag is None:
             msg = f"Audio source tag not found in {service} page."
@@ -304,13 +333,14 @@ class Downloader:
         return audio_url
 
     @classmethod
-    def _pocketcasts_audio_url(cls, url: str) -> str:
+    def _pocketcasts_audio_url(cls, url: str, deadline: float) -> str:
         """Look up a Pocket Casts episode's audio URL in its podcast's episode list."""
         # See architecture.md → *Podcast pages give the audio URL*.
         podcast_uuid, episode_uuid = pocketcasts_uuids(url)
         feed = json.loads(
             cls._fetch(
                 f"https://podcast-api.pocketcasts.com/podcast/full/{podcast_uuid}",
+                deadline,
             ),
         )
         audio_url = pocketcasts_episode(feed, episode_uuid).get("url")
@@ -320,11 +350,11 @@ class Downloader:
         return audio_url
 
     @classmethod
-    def _apple_podcasts_audio_url(cls, url: str) -> str:
+    def _apple_podcasts_audio_url(cls, url: str, deadline: float) -> str:
         """Read an Apple Podcasts episode's audio URL from the page's embedded JSON."""
         # See architecture.md → *Podcast pages give the audio URL*.
         episode_id = parse_qs(urlsplit(url).query)["i"][0]
-        soup = BeautifulSoup(cls._fetch(url), "html.parser")
+        soup = BeautifulSoup(cls._fetch(url, deadline), "html.parser")
         script = soup.find("script", id="serialized-server-data")
         if script is None or not script.string:
             msg = "Episode data not found in Apple Podcasts page."
@@ -349,18 +379,12 @@ class Downloader:
         msg = "Audio URL not found in Apple Podcasts page."
         raise PodcastAudioNotFoundError(msg)
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_fixed(10),
-        retry=retry_if_exception_type((SSLError, RequestsConnectionError, Timeout)),
-        before_sleep=before_sleep_log(tenacity_logger, log_level=logging.WARNING),
-        reraise=False,
-    )
     def download_tg(self, file_id: File, ext: str = "") -> str:
         """Fetch a Telegram file, returning the local temp path.
 
         Raises:
             ValueError: If the Telegram file path is missing.
+            DownloadTooSlowError: If all attempts together take over `_MAX_SECONDS`.
             RetryError: If SSL/connection/timeout failures persist after retries.
 
         """
@@ -371,5 +395,17 @@ class Downloader:
         file_url = (
             f"https://api.telegram.org/file/bot{self._tg_api_token}/{file_id.file_path}"
         )
-        self._stream_to_file(file_url, temporary_file_name)
+        deadline = time.monotonic() + self._MAX_SECONDS
+        self._download_tg(file_url, temporary_file_name, deadline)
         return temporary_file_name
+
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_fixed(_RETRY_WAIT),
+        retry=retry_if_exception_type((SSLError, RequestsConnectionError, Timeout)),
+        before_sleep=before_sleep_log(tenacity_logger, log_level=logging.WARNING),
+        reraise=False,
+    )
+    def _download_tg(self, url: str, dest: str, deadline: float) -> None:
+        with self._too_slow_after(deadline):
+            self._stream_to_file(url, dest, deadline=deadline)

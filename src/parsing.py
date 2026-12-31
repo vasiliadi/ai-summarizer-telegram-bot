@@ -30,7 +30,7 @@ from config import (
 from domain import PrefixedText, Resolution
 from exceptions import WebParseError
 from redaction import redact_text, redact_url
-from utils import pin_public_url, proxy_rotation
+from utils import pin_public_url, proxy_rotation, with_total_timeout
 
 if TYPE_CHECKING:
     from curl_cffi import CurlOpt
@@ -228,6 +228,7 @@ class UrlResolver:
     """Resolves a URL to its final post-redirect destination, guarding against SSRF."""
 
     _TIMEOUT: ClassVar[int] = 10
+    _MAX_SECONDS: ClassVar[int] = 60
     _MAX_REQUESTS: ClassVar[int] = 10
     _ATTEMPTS: ClassVar[int] = 3
     _RETRY_DELAY: ClassVar[float] = 1.0
@@ -246,7 +247,12 @@ class UrlResolver:
         See architecture.md → *Redirects are resolved before parsing, behind an SSRF
         guard*.
         """
-        pins = pin_public_url(url)
+        deadline = time.monotonic() + self._MAX_SECONDS
+        try:
+            pins = pin_public_url(url, deadline)
+        except Timeout:
+            logger.warning("DNS lookup timed out for %s", redact_url(url))
+            return Resolution(url, interrupted=True)
         if pins is None:
             logger.warning("Blocked non-public URL: %s", redact_url(url))
             return Resolution(url, interrupted=False)
@@ -258,7 +264,7 @@ class UrlResolver:
             attempt += 1
             try:
                 return Resolution(
-                    self._follow(url, hops, next(proxies) or None),
+                    self._follow(url, hops, next(proxies) or None, deadline),
                     interrupted=False,
                 )
             except Exception as e:  # best-effort: keep the last hop that passed
@@ -298,6 +304,7 @@ class UrlResolver:
         url: str,
         hops: list[tuple[str, dict[CurlOpt, list[str] | str]]],
         proxy: str | None,
+        deadline: float,
     ) -> str:
         """Follow the chain from `hops[-1]`, appending each hop that passes the guard.
 
@@ -307,11 +314,14 @@ class UrlResolver:
             while len(hops) <= self._MAX_REQUESTS:
                 current, pins = hops[-1]
                 # See architecture.md → *Checked addresses are pinned*.
-                session.curl_options = {} if proxy else pins
+                session.curl_options = with_total_timeout(
+                    None if proxy else pins,
+                    deadline,
+                )
                 target = self._redirect_target(session, current, proxy)
                 if target is None:
                     return self._resolved(url, current)
-                target_pins = pin_public_url(target)
+                target_pins = pin_public_url(target, deadline)
                 if target_pins is None:
                     logger.warning(
                         "Blocked redirect to non-public host: %s -> %s",

@@ -7,6 +7,7 @@ from tenacity import RetryError
 
 import main as main_module
 from exceptions import (
+    DownloadTooSlowError,
     LimitExceededError,
     LiveStreamNotSupportedError,
     PlaylistNotSupportedError,
@@ -479,6 +480,27 @@ def test_handle_message_podcast_audio_too_large(message_factory, mocker):
     fakes.bot.reply_to.assert_called_once_with(
         msg,
         "The episode's audio is over 500 MB. That is too large to summarize.",
+    )
+    mock_capture.assert_not_called()
+
+
+def test_handle_message_download_too_slow(message_factory, mocker):
+    """Test a too slow download is explained and kept out of Sentry events."""
+    msg = message_factory(content_type="text", text="https://overcast.fm/+AA8GVBlKoJo")
+    app, fakes = make_app(mocker)
+    mock_capture = mocker.patch("main.capture_exception")
+    fakes.user_repo.select_user.return_value = mocker.MagicMock(approved=True)
+    mocker.patch.object(
+        app,
+        "process_message_content",
+        side_effect=DownloadTooSlowError("The download took over 45 minutes."),
+    )
+
+    app.handle_message(msg)
+
+    fakes.bot.reply_to.assert_called_once_with(
+        msg,
+        "The download took over 45 minutes. The server is too slow.",
     )
     mock_capture.assert_not_called()
 

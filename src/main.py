@@ -29,6 +29,7 @@ from config import (
 )
 from container import build_container
 from exceptions import (
+    DownloadTooSlowError,
     LimitExceededError,
     LiveStreamNotSupportedError,
     PlaylistNotSupportedError,
@@ -293,7 +294,7 @@ class BotApp:
             self._handlers.handle_url(message, user, url)
 
     # Unified handler
-    def handle_message(self, message: Message) -> None:  # noqa: C901
+    def handle_message(self, message: Message) -> None:  # noqa: C901, PLR0912
         """Universal entry point: authorize the sender, then route and trace it.
 
         Every failure the summarization pipeline raises terminates here — reported to
@@ -346,6 +347,9 @@ class BotApp:
         except PodcastAudioTooLargeError as e:
             logger.warning("Podcast audio refused: %s", e)
             self._bot.reply_to(message, f"{e} That is too large to summarize.")
+        except DownloadTooSlowError as e:
+            logger.warning("Download refused: %s", e)
+            self._bot.reply_to(message, f"{e} The server is too slow.")
         except PlaylistNotSupportedError as e:
             logger.warning("YouTube link refused: %s", e)
             self._bot.reply_to(

@@ -49,6 +49,7 @@ from utils import (
     pin_public_url,
     pocketcasts_episode,
     pocketcasts_uuids,
+    with_total_timeout,
 )
 
 if TYPE_CHECKING:
@@ -481,6 +482,7 @@ class PocketCastsTranscriber:
 
     prefix = "🎙️"
     _TIMEOUT: ClassVar[int] = 30
+    _MAX_SECONDS: ClassVar[int] = 60
     _MAX_REQUESTS: ClassVar[int] = 10
     _MAX_BYTES: ClassVar[int] = 5 * 1024 * 1024
     _REDIRECT_CODES: ClassVar[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
@@ -549,13 +551,15 @@ class PocketCastsTranscriber:
         Raises:
             FetchTranscriptError: On a non-public hop, too many redirects, or a body
                 over `_MAX_BYTES`.
+            Timeout: If the whole fetch takes over `_MAX_SECONDS`.
             UnicodeDecodeError: If the body is not in its declared charset or UTF-8.
             LookupError: If the declared charset is unknown.
 
         """
         # See architecture.md → *Podcast pages give the audio URL*.
+        deadline = time.monotonic() + cls._MAX_SECONDS
         for _ in range(cls._MAX_REQUESTS):
-            pins = pin_public_url(url)
+            pins = pin_public_url(url, deadline)
             if pins is None:
                 msg = f"Transcript URL is not a public address: {redact_url(url)}"
                 raise FetchTranscriptError(msg)
@@ -566,7 +570,7 @@ class PocketCastsTranscriber:
                 timeout=cls._TIMEOUT,
                 allow_redirects=False,
                 stream=True,
-                curl_options=pins,
+                curl_options=with_total_timeout(pins, deadline),
             )
             try:
                 if 300 <= response.status_code < 400:  # noqa: PLR2004

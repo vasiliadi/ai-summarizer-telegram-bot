@@ -130,11 +130,11 @@ otherwise; reverse one only as a deliberate decision, not incidental cleanup.
 | `container.py` | `Container` + `build_container()` — the composition root; wires every collaborator to `config`'s clients. `Container` carries only the six roots `BotApp` holds (`bot`, `quota_manager`, `tracer`, `openrouter_files`, `user_repo`, `handlers`); the rest of the graph is reached through `handlers`. |
 | `database.py` | `UserRepository` — users table access (SQLAlchemy + Postgres). |
 | `models.py` | `UsersOrm` — the single `users` table (id, approval, per-user settings, `daily_limit`). |
-| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `PodcastAudioNotFoundError`, `PodcastAudioTooLargeError`, `PlaylistNotSupportedError` and `LiveStreamNotSupportedError` (all `ValueError`s), `TranscriptionError`. |
+| `exceptions.py` | Domain exceptions: `LimitExceededError`, `WebParseError`, `TranscriptDownloadError`, `FetchTranscriptError`, `PodcastAudioNotFoundError`, `PodcastAudioTooLargeError`, `DownloadTooSlowError`, `PlaylistNotSupportedError` and `LiveStreamNotSupportedError` (all `ValueError`s), `TranscriptionError`. |
 | `config.py` | All third-party clients (by design — see Cross-cutting patterns) + the `MODEL_SPECS` registry, labels, defaults, limits, constants. Side-effectful import (Sentry, logging, env). |
 | `prompts.py` | `PROMPTS` (strategy templates) + `SYSTEM_INSTRUCTION` + `prompt_version` (short hash over both, for trace metadata). |
 | `domain.py` | `PrefixedText` + `format_prefixed_summary` — source-provenance prefixing. `SummarySettings` — the per-request settings every `Summarizer` entry point takes. |
-| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `pin_public_url` (the SSRF check, returning the curl options that pin the checked addresses), the Pocket Casts URL and episode-list helpers, the SRT helpers (`is_srt_document`, `srt_to_text`), `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
+| `utils.py` | Per-call proxy rotation (logs each drawn proxy as `host:port`), temp-name gen, `classify_url` (shared URL routing), `pin_public_url` (the SSRF check, returning the curl options that pin the checked addresses), `with_total_timeout` (caps a streamed request's total time), the Pocket Casts URL and episode-list helpers, the SRT helpers (`is_srt_document`, `srt_to_text`), `compress_audio` (ffmpeg Opus 16k mono), `clean_up`. |
 | `redaction.py` | `redact_url` and `redact_text` for logs and exceptions, and the Sentry hooks built on them (`redact_event`, `redact_log`). Imports nothing from `src/`, so `config.py` can use it. |
 | `scripts/cron.py` | Modal serverless cron — clears the bot's per-user daily request-limit counters (`RPD`) in Valkey at midnight UTC, resetting every user's daily budget. |
 | `scripts/db.py` | Standalone bootstrap script — creates the `users` table via its own `Base`/engine (separate from `src/models.py`); runs `create_all` at import. |
@@ -280,11 +280,22 @@ where the content came from (`format_prefixed_summary`). Only a document summari
 - **Retries.** Network/model calls use `tenacity` `@retry`; persistent failure
   surfaces as `RetryError`, which `handle_message` maps to a user-facing
   "try again later" message. Other mapped errors: `LimitExceededError`,
-  `WebParseError`, `SubtitleError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL), `PodcastAudioTooLargeError`, `ShareLinkResolveError`, `PlaylistNotSupportedError`, `LiveStreamNotSupportedError`. All exceptions except `SubtitleError` (see *Subtitle files are summarized as text*) and the last four, which are expected refusals, are sent to Sentry via `capture_exception`.
+  `WebParseError`, `SubtitleError`, `PodcastAudioNotFoundError` (an episode page or feed gave no audio URL), `PodcastAudioTooLargeError`, `DownloadTooSlowError`, `ShareLinkResolveError`, `PlaylistNotSupportedError`, `LiveStreamNotSupportedError`. All exceptions except `SubtitleError` (see *Subtitle files are summarized as text*) and the last five, which are expected refusals, are sent to Sentry via `capture_exception`.
 - **A streamed download's timeout is not a total.** With `stream=True`, curl_cffi's `(connect, read)`
   tuple sets a connect limit plus a stall limit (no bytes for connect + read seconds), never a cap on
   the whole transfer. So `Downloader` retries `Timeout` like a connection error: it means a stuck
   host, not a large file. The 30 s connect limit keeps three attempts against a dead host short.
+  A host that keeps dripping bytes never trips the stall limit and would hold one of telebot's two
+  worker threads. So every streamed request to a host a user can choose takes its `curl_options` from
+  `with_total_timeout`, which sets curl's own total limit (`TIMEOUT_MS`) to the time left until a
+  deadline shared by all redirects and retries: `_MAX_SECONDS` is 45 minutes in `Downloader`, 60 s in
+  `UrlResolver` and `PocketCastsTranscriber`. Checking the clock between chunks instead is
+  **rejected**: a gzip body of empty blocks counts as traffic but yields no chunk, and curl_cffi does
+  not even return from `get` before the first one. curl does not see the DNS lookup of the SSRF
+  check, and `getaddrinfo` takes no timeout, so `pin_public_url` runs it on a thread and raises
+  `Timeout` at the deadline; the abandoned thread ends with the system resolver's own timeout.
+  In `Downloader` the deadline also covers the episode page or feed request, and a failure too close
+  to it for another attempt becomes `DownloadTooSlowError` instead of a retry.
 - **A retry moves to the next proxy.** `Summarizer.summarize` builds one `proxy_rotation()` per
   YouTube request and passes it down the whole chain — `ApiBackend`, then `YtDlpBackend`, then
   `download_yt` — whose `@retry`-wrapped bodies draw `next()` on each attempt. Every attempt, across
@@ -464,7 +475,7 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     feed puts the original first, translations after), picks one by type in the web player's
     order (VTT, SRT, JSON, HTML), and passes the file through as is, timestamps included. It decodes by BOM (UTF-16), then the `Content-Type` charset,
     then UTF-8, never lossily: a file that does not decode, like one over 5 MB
-    (`_MAX_BYTES`, read streamed), falls back to the audio download. Decoding with
+    (`_MAX_BYTES`, read streamed) or slower than `_MAX_SECONDS`, falls back to the audio download. Decoding with
     `errors="replace"` is **rejected**: an undeclared CP1251 file came out as replacement
     characters that still passed the empty-text check, so the model got no text and no
     audio fallback ran. The
@@ -491,8 +502,8 @@ where the content came from (`format_prefixed_summary`). Only a document summari
     `raise_for_status` accepts 3xx. Audio hosts chain through
     tracking redirects, so checking only the first URL is not enough: the request to a
     private hop would already have been sent. An audio file over 500 MiB
-    (`Downloader._MAX_BYTES`) is deleted and refused with `PodcastAudioTooLargeError`: a streamed request has no total time
-    limit, so an endless body would fill the disk. Pocket Casts UUIDs are lowercased before the
+    (`Downloader._MAX_BYTES`) is deleted and refused with `PodcastAudioTooLargeError`: an endless
+    body would otherwise fill the disk. Pocket Casts UUIDs are lowercased before the
     episode lookup, as the API lists them in lowercase.
 - **Redirects are resolved before parsing, behind an SSRF guard.** `UrlResolver.resolve` sends
   streamed, browser-impersonated GETs on one session through one proxy (bodies never read) and
@@ -506,7 +517,7 @@ where the content came from (`format_prefixed_summary`). Only a document summari
   through the next proxy of `proxy_rotation()`, after `_RETRY_DELAY` (1 s), up to `_ATTEMPTS`
   (3) attempts in all: a proxy that drops the TLS handshake is the usual cause. The proxy only
   changes when two or more are configured. Timeouts are not retried, so a dead site still costs
-  one `_TIMEOUT` before Exa is tried. Any other error, or the last attempt, logs a warning with
+  one `_TIMEOUT` before Exa is tried, and the whole chain at most `_MAX_SECONDS`. Any other error, or the last attempt, logs a warning with
   the traceback and passes on the last hop that passed the check; a chain longer than
   `_MAX_REQUESTS` requests passes on the original URL. Failed requests do not count toward
   that cap.
